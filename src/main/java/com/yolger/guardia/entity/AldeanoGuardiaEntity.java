@@ -29,10 +29,8 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 
 public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackMob {
-	private final RangedAttackGoal metaArco =
-		new RangedAttackGoal(this, 1.0D, 20, 15.0F);
-	private final MeleeAttackGoal metaCuerpoACuerpo =
-		new MeleeAttackGoal(this, 1.15D, false);
+	private RangedAttackGoal metaArco;
+	private MeleeAttackGoal metaCuerpoACuerpo;
 
 	public AldeanoGuardiaEntity(EntityType<? extends PathfinderMob> entityType, Level level) {
 		super(entityType, level);
@@ -92,6 +90,13 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		if (this.level() == null || this.level().isClientSide()) {
 			return;
 		}
+		if (this.metaArco == null) {
+			this.metaArco = new RangedAttackGoal(this, 1.0D, 20, 15.0F);
+		}
+		if (this.metaCuerpoACuerpo == null) {
+			this.metaCuerpoACuerpo = new MeleeAttackGoal(this, 1.15D, false);
+		}
+
 		this.goalSelector.removeGoal(this.metaArco);
 		this.goalSelector.removeGoal(this.metaCuerpoACuerpo);
 
