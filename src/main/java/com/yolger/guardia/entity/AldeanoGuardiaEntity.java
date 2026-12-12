@@ -15,14 +15,13 @@ import net.minecraft.world.entity.ai.goal.FloatGoal;
 import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
 import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
-import net.minecraft.world.entity.ai.goal.RangedBowAttackGoal;
+import net.minecraft.world.entity.ai.goal.RangedAttackGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;
 import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.monster.RangedAttackMob;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.ItemStack;
@@ -30,8 +29,8 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 
 public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackMob {
-	private final RangedBowAttackGoal<AldeanoGuardiaEntity> metaArco =
-		new RangedBowAttackGoal<>(this, 1.0D, 20, 15.0F);
+	private final RangedAttackGoal metaArco =
+		new RangedAttackGoal(this, 1.0D, 20, 15.0F);
 	private final MeleeAttackGoal metaCuerpoACuerpo =
 		new MeleeAttackGoal(this, 1.15D, false);
 
@@ -107,7 +106,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 	public void performRangedAttack(LivingEntity objetivo, float fuerza) {
 		ItemStack arco = this.getItemInHand(ProjectileUtil.getWeaponHoldingHand(this, Items.BOW));
 		ItemStack flechaItem = this.getProjectile(arco);
-		AbstractArrow flecha = ProjectileUtil.getMobArrow(this, flechaItem, fuerza, arco);
+		var flecha = ProjectileUtil.getMobArrow(this, flechaItem, fuerza, arco);
 
 		double dx = objetivo.getX() - this.getX();
 		double dy = objetivo.getY(0.3333333333333333D) - flecha.getY();
