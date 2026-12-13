@@ -11,7 +11,7 @@ import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
 import net.minecraft.resources.Identifier;
 
 public class AldeanoGuardiaRenderer extends HumanoidMobRenderer<AldeanoGuardiaEntity, HumanoidRenderState, HumanoidModel<HumanoidRenderState>> {
-	private static final Identifier TEXTURE = Identifier.withDefaultNamespace("textures/entity/player/wide/steve.png");
+	private static final Identifier TEXTURE = Identifier.fromNamespaceAndPath("guardia", "textures/entity/aldeano_guardia.png");
 
 	public AldeanoGuardiaRenderer(EntityRendererProvider.Context context) {
 		super(context, new HumanoidModel<>(context.bakeLayer(ModelLayers.PLAYER)), 0.5F);
