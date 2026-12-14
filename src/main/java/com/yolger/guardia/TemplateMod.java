@@ -3,6 +3,7 @@ package com.yolger.guardia;
 import com.yolger.guardia.entity.AldeanoGuardiaEntity;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
+import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -71,6 +72,18 @@ public class TemplateMod implements ModInitializer {
 		FabricDefaultAttributeRegistry.register(ALDEANO_GUARDIA, AldeanoGuardiaEntity.createAttributes());
 		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.SPAWN_EGGS).register(entries -> {
 			entries.accept(ALDEANO_GUARDIA_SPAWN_EGG);
+		});
+
+		ServerMessageEvents.CHAT_MESSAGE.register((message, sender, params) -> {
+			String texto = message.signedContent().toLowerCase().trim();
+			if (!texto.startsWith("mina ") && !texto.equals("para") && !texto.equals("sigueme")) {
+				return;
+			}
+			var box = sender.getBoundingBox().inflate(100.0D);
+			var guardias = sender.level().getEntitiesOfClass(AldeanoGuardiaEntity.class, box, g -> g.getDueno() != null && g.getDueno().getUUID().equals(sender.getUUID()));
+			for (AldeanoGuardiaEntity guardia : guardias) {
+				guardia.recibirOrdenChat(texto, sender);
+			}
 		});
 	}
 }
