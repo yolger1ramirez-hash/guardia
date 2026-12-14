@@ -15,7 +15,6 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
-import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
@@ -36,8 +35,8 @@ import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.monster.RangedAttackMob;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.ItemStack;
@@ -63,9 +62,9 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 	private ItemStack armaGuardada = ItemStack.EMPTY;
 	private ItemStack picoGuardado = ItemStack.EMPTY;
 	private ItemStack hachaGuardada = ItemStack.EMPTY;
+	private ItemStack palaGuardada = ItemStack.EMPTY;
 	private int panesGuardados = 0;
 
-	// Mochila de 27 espacios (como un cofre) para recoger madera, minerales y guardar cosas
 	private final SimpleContainer mochila = new SimpleContainer(27);
 
 	private String tipoTrabajo = "NINGUNA";
@@ -201,7 +200,15 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		if (texto.startsWith("mina ")) {
 			this.quieto = false;
 			this.avisoMochilaLlena = false;
-			if (texto.contains("diamante")) {
+			if (texto.contains("tierra")) {
+				this.tipoTrabajo = "TIERRA";
+				this.equiparHerramienta("PALA");
+				sender.displayClientMessage(Component.literal("Guardia: Excavando tierra"), true);
+				return;
+			} else if (texto.contains("obsidiana") || texto.contains("odsidiana")) {
+				this.tipoTrabajo = "OBSIDIANA";
+				sender.displayClientMessage(Component.literal("Guardia: Buscando obsidiana"), true);
+			} else if (texto.contains("diamante")) {
 				this.tipoTrabajo = "DIAMANTE";
 				sender.displayClientMessage(Component.literal("Guardia: Buscando diamantes"), true);
 			} else if (texto.contains("hierro")) {
@@ -232,6 +239,8 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 				this.picoGuardado = manoActual.copy();
 			} else if (manoActual.is(ItemTags.AXES)) {
 				this.hachaGuardada = manoActual.copy();
+			} else if (manoActual.is(ItemTags.SHOVELS)) {
+				this.palaGuardada = manoActual.copy();
 			} else {
 				this.armaGuardada = manoActual.copy();
 			}
@@ -241,6 +250,8 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			this.setItemSlot(EquipmentSlot.MAINHAND, this.picoGuardado.copy());
 		} else if (modo.equals("MADERA") && !this.hachaGuardada.isEmpty()) {
 			this.setItemSlot(EquipmentSlot.MAINHAND, this.hachaGuardada.copy());
+		} else if (modo.equals("PALA") && !this.palaGuardada.isEmpty()) {
+			this.setItemSlot(EquipmentSlot.MAINHAND, this.palaGuardada.copy());
 		} else if (!this.armaGuardada.isEmpty()) {
 			this.setItemSlot(EquipmentSlot.MAINHAND, this.armaGuardada.copy());
 		}
@@ -275,7 +286,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		// 1. Cambiar a espada automáticamente si hay peligro en combate
 		if (objetivo != null && objetivo.isAlive()) {
 			ItemStack mano = this.getMainHandItem();
-			if ((mano.is(ItemTags.PICKAXES) || mano.is(ItemTags.AXES)) && !this.armaGuardada.isEmpty()) {
+			if ((mano.is(ItemTags.PICKAXES) || mano.is(ItemTags.AXES) || mano.is(ItemTags.SHOVELS)) && !this.armaGuardada.isEmpty()) {
 				this.equiparHerramienta("COMBATE");
 			}
 		}
@@ -476,6 +487,17 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 				return InteractionResult.SUCCESS;
 			}
 
+			if (stack.is(ItemTags.SHOVELS)) {
+				ItemStack anterior = this.palaGuardada;
+				this.palaGuardada = stack.copyWithCount(1);
+				stack.consume(1, player);
+				if (!anterior.isEmpty()) {
+					this.spawnAtLocation((ServerLevel) this.level(), anterior);
+				}
+				player.displayClientMessage(Component.literal("Pala guardada"), true);
+				return InteractionResult.SUCCESS;
+			}
+
 			EquipmentSlot slot = this.getEquipmentSlotForItem(stack);
 			boolean esArmadura = slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR;
 			boolean esEspada = stack.is(ItemTags.SWORDS);
@@ -520,6 +542,9 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		}
 		if (!this.hachaGuardada.isEmpty() && !ItemStack.matches(this.hachaGuardada, this.getMainHandItem())) {
 			this.spawnAtLocation(serverLevel, this.hachaGuardada);
+		}
+		if (!this.palaGuardada.isEmpty() && !ItemStack.matches(this.palaGuardada, this.getMainHandItem())) {
+			this.spawnAtLocation(serverLevel, this.palaGuardada);
 		}
 	}
 
@@ -582,6 +607,9 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		if (!this.hachaGuardada.isEmpty()) {
 			output.store("HachaGuardada", ItemStack.CODEC, this.hachaGuardada);
 		}
+		if (!this.palaGuardada.isEmpty()) {
+			output.store("PalaGuardada", ItemStack.CODEC, this.palaGuardada);
+		}
 	}
 
 	@Override
@@ -602,6 +630,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		this.armaGuardada = input.read("ArmaGuardada", ItemStack.CODEC).orElse(ItemStack.EMPTY);
 		this.picoGuardado = input.read("PicoGuardado", ItemStack.CODEC).orElse(ItemStack.EMPTY);
 		this.hachaGuardada = input.read("HachaGuardada", ItemStack.CODEC).orElse(ItemStack.EMPTY);
+		this.palaGuardada = input.read("PalaGuardada", ItemStack.CODEC).orElse(ItemStack.EMPTY);
 		this.actualizarModoCombate();
 	}
 
@@ -642,8 +671,11 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		@Override
 		public void start() {
 			this.ticksSinAvance = 0;
-			if (this.guardia.getTipoTrabajo().equals("MADERA")) {
+			String trabajo = this.guardia.getTipoTrabajo();
+			if (trabajo.equals("MADERA")) {
 				this.guardia.equiparHerramienta("MADERA");
+			} else if (trabajo.equals("TIERRA")) {
+				this.guardia.equiparHerramienta("PALA");
 			} else {
 				this.guardia.equiparHerramienta("MINERIA");
 			}
@@ -771,6 +803,8 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 				case "CARBON" -> state.is(Blocks.COAL_ORE) || state.is(Blocks.DEEPSLATE_COAL_ORE);
 				case "ORO" -> state.is(Blocks.GOLD_ORE) || state.is(Blocks.DEEPSLATE_GOLD_ORE);
 				case "PIEDRA" -> state.is(Blocks.STONE) || state.is(Blocks.DEEPSLATE) || state.is(Blocks.COBBLESTONE);
+				case "OBSIDIANA" -> state.is(Blocks.OBSIDIAN) || state.is(Blocks.CRYING_OBSIDIAN);
+				case "TIERRA" -> state.is(BlockTags.DIRT);
 				case "MADERA" -> state.is(BlockTags.LOGS);
 				default -> false;
 			};
