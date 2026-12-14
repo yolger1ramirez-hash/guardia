@@ -9,7 +9,9 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.CreativeModeTabs;
@@ -47,8 +49,8 @@ public class TemplateMod implements ModInitializer {
 				var level = context.getLevel();
 				var pos = context.getClickedPos().relative(context.getClickedFace());
 				var player = context.getPlayer();
-				if (!level.isClientSide() && level instanceof net.minecraft.server.level.ServerLevel serverLevel) {
-					AldeanoGuardiaEntity guardia = ALDEANO_GUARDIA.create(serverLevel, null, pos, net.minecraft.world.entity.EntitySpawnReason.SPAWN_ITEM_USE, true, false);
+				if (!level.isClientSide() && level instanceof ServerLevel serverLevel) {
+					AldeanoGuardiaEntity guardia = ALDEANO_GUARDIA.create(serverLevel, null, pos, EntitySpawnReason.SPAWN_ITEM_USE, true, false);
 					if (guardia != null) {
 						if (player != null) {
 							guardia.setDueno(player);
