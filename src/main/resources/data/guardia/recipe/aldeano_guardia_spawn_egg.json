@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    "minecraft:emerald",
+    "minecraft:egg"
+  ],
+  "result": {
+    "id": "guardia:aldeano_guardia_spawn_egg",
+    "count": 1
+  }
+}
