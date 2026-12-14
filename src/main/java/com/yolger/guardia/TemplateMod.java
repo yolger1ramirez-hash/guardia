@@ -76,11 +76,15 @@ public class TemplateMod implements ModInitializer {
 
 		ServerMessageEvents.CHAT_MESSAGE.register((message, sender, params) -> {
 			String texto = message.signedContent().toLowerCase().trim();
-			if (!texto.startsWith("mina ") && !texto.equals("para") && !texto.equals("sigueme")) {
+			if (!texto.startsWith("mina ") && !texto.startsWith("tala") && !texto.equals("para") && !texto.equals("sigueme")) {
 				return;
 			}
 			var box = sender.getBoundingBox().inflate(100.0D);
-			var guardias = sender.level().getEntitiesOfClass(AldeanoGuardiaEntity.class, box, g -> g.getDueno() != null && g.getDueno().getUUID().equals(sender.getUUID()));
+			var guardias = sender.level().getEntitiesOfClass(
+				AldeanoGuardiaEntity.class,
+				box,
+				g -> g.getDueno() != null && g.getDueno().getUUID().equals(sender.getUUID())
+			);
 			for (AldeanoGuardiaEntity guardia : guardias) {
 				guardia.recibirOrdenChat(texto, sender);
 			}
