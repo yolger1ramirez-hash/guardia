@@ -76,7 +76,12 @@ public class TemplateMod implements ModInitializer {
 
 		ServerMessageEvents.CHAT_MESSAGE.register((message, sender, params) -> {
 			String texto = message.signedContent().toLowerCase().trim();
-			if (!texto.startsWith("mina ") && !texto.startsWith("tala") && !texto.equals("para") && !texto.equals("sigueme")) {
+			if (!texto.startsWith("mina ")
+				&& !texto.startsWith("tala")
+				&& !texto.equals("para")
+				&& !texto.equals("sigueme")
+				&& !texto.equals("dame")
+				&& !texto.equals("mochila")) {
 				return;
 			}
 			var box = sender.getBoundingBox().inflate(100.0D);
