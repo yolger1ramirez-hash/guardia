@@ -1644,7 +1644,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			}
 		}
 	}
-}
 
 	private static class CazarEntidadGoal extends Goal {
 		private final AldeanoGuardiaEntity guardia;
@@ -1714,7 +1713,9 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			double distSq = this.guardia.distanceToSqr(this.presaActual);
 			if (distSq <= 9.0D && this.cooldownGolpe <= 0) {
 				this.guardia.swing(InteractionHand.MAIN_HAND);
-				this.guardia.doHurtTarget((ServerLevel) this.guardia.level(), this.presaActual);
+				if (this.guardia.level() instanceof ServerLevel serverLevel) {
+					this.guardia.doHurtTarget(serverLevel, this.presaActual);
+				}
 				this.cooldownGolpe = 12;
 			}
 		}
@@ -1737,3 +1738,5 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			return mejor;
 		}
 	}
+
+}
