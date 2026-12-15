@@ -1,15 +1,11 @@
 package com.yolger.guardia.entity;
 
-import java.text.Normalizer;
+import java.util.ArrayList;
 import java.util.EnumSet;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
-import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ItemParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
@@ -22,7 +18,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
-import java.util.function.Predicate;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -39,6 +35,8 @@ import net.minecraft.world.entity.ai.goal.RangedAttackGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;
 import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
+import net.minecraft.world.entity.ai.goal.target.TargetGoal;
+import net.minecraft.world.entity.ai.targeting.TargetingConditions;
 import net.minecraft.world.entity.animal.equine.AbstractHorse;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Creeper;
@@ -56,15 +54,12 @@ import net.minecraft.world.item.MaceItem;
 import net.minecraft.world.item.ShieldItem;
 import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.Vec3;
-import org.jetbrains.annotations.Nullable;
 
 public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackMob {
 	private RangedAttackGoal metaArco;
@@ -72,7 +67,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 	private UUID duenoUuid;
 	private String nombreDueno = "";
 	private boolean quieto = false;
-	private boolean montandoCaballo = false;
 
 	private ItemStack armaGuardada = ItemStack.EMPTY;
 	private ItemStack picoGuardado = ItemStack.EMPTY;
@@ -83,13 +77,8 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 	private final SimpleContainer mochila = new SimpleContainer(27);
 
 	private String tipoTrabajo = "NINGUNA";
-	private final Set<Block> bloquesObjetivoDinamicos = new HashSet<>();
-	private String nombreBloqueObjetivo = "";
-	private String nombreEntidadObjetivo = "";
-	private final Set<EntityType<?>> entidadesObjetivoDinamicas = new HashSet<>();
 	private int cooldownComida = 0;
 	private int cooldownRecoger = 0;
-	private int cooldownTeletransporte = 0;
 	private boolean avisoMochilaLlena = false;
 
 	public AldeanoGuardiaEntity(EntityType<? extends PathfinderMob> entityType, Level level) {
@@ -101,7 +90,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			.add(Attributes.MAX_HEALTH, 30.0D)
 			.add(Attributes.MOVEMENT_SPEED, 0.32D)
 			.add(Attributes.ATTACK_DAMAGE, 4.0D)
-			.add(Attributes.FOLLOW_RANGE, 32.0D);
+			.add(Attributes.FOLLOW_RANGE, 24.0D);
 	}
 
 	public void setDueno(Player player) {
@@ -110,15 +99,15 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		this.actualizarNickDueno();
 	}
 
-	public UUID getDuenoUuid() {
-		return this.duenoUuid;
-	}
-
 	private void actualizarNickDueno() {
 		if (this.nombreDueno != null && !this.nombreDueno.isEmpty()) {
 			this.setCustomName(Component.literal("Guardia de " + this.nombreDueno));
 			this.setCustomNameVisible(true);
 		}
+	}
+
+	public UUID getDuenoUuid() {
+		return this.duenoUuid;
 	}
 
 	public Player getDueno() {
@@ -133,39 +122,55 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		return p;
 	}
 
-	public boolean esAmigoOPropiaFamilia(@Nullable LivingEntity entidad) {
-		if (entidad == null || entidad == this) {
+	public boolean esAliado(LivingEntity entidad) {
+		if (entidad == null) {
+			return false;
+		}
+		if (entidad == this) {
 			return true;
 		}
-		if (this.duenoUuid != null && entidad.getUUID().equals(this.duenoUuid)) {
-			return true;
+		if (this.duenoUuid != null) {
+			if (entidad instanceof Player p && this.duenoUuid.equals(p.getUUID())) {
+				return true;
+			}
+			if (entidad instanceof AldeanoGuardiaEntity otroGuardia && this.duenoUuid.equals(otroGuardia.getDuenoUuid())) {
+				return true;
+			}
 		}
-		if (entidad instanceof AldeanoGuardiaEntity otroGuardia) {
-			if (this.duenoUuid != null && this.duenoUuid.equals(otroGuardia.duenoUuid)) {
-				return true;
-			}
-			if (this.duenoUuid == null && otroGuardia.duenoUuid == null) {
-				return true;
-			}
+		if (this.isPassenger() && this.getVehicle() == entidad) {
+			return true;
 		}
 		return false;
 	}
 
 	@Override
-	public void setTarget(@Nullable LivingEntity target) {
-		if (target != null && this.esAmigoOPropiaFamilia(target)) {
+	public boolean canAttack(LivingEntity target) {
+		if (this.esAliado(target)) {
+			return false;
+		}
+		return super.canAttack(target);
+	}
+
+	@Override
+	public void setTarget(LivingEntity target) {
+		if (this.esAliado(target)) {
 			super.setTarget(null);
 			return;
 		}
 		super.setTarget(target);
 	}
 
-	public boolean estaQuieto() {
-		return this.quieto;
+	@Override
+	public boolean hurtServer(ServerLevel serverLevel, DamageSource source, float amount) {
+		Entity atacante = source.getEntity();
+		if (atacante instanceof LivingEntity living && this.esAliado(living)) {
+			return false;
+		}
+		return super.hurtServer(serverLevel, source, amount);
 	}
 
-	public boolean estaMontandoCaballo() {
-		return this.montandoCaballo || this.isPassenger();
+	public boolean estaQuieto() {
+		return this.quieto;
 	}
 
 	public String getTipoTrabajo() {
@@ -215,14 +220,15 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		}
 	}
 
-	public void montarCaballoCercano(Player sender) {
-		if (this.level().isClientSide()) {
+	public void intentarMontarCaballo(Player sender) {
+		if (this.isPassenger()) {
+			sender.displayClientMessage(Component.literal("Guardia: Ya estoy montado"), true);
 			return;
 		}
-		List<AbstractHorse> caballos = this.level().getEntitiesOfClass(
+		var caballos = this.level().getEntitiesOfClass(
 			AbstractHorse.class,
-			this.getBoundingBox().inflate(14.0D),
-			h -> h.isAlive() && !h.isVehicle()
+			this.getBoundingBox().inflate(10.0D),
+			c -> c.isAlive() && !c.isVehicle() && !c.isBaby()
 		);
 		AbstractHorse masCercano = null;
 		double mejorDist = Double.MAX_VALUE;
@@ -233,342 +239,27 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 				masCercano = caballo;
 			}
 		}
-		if (masCercano == null) {
-			sender.displayClientMessage(Component.literal("Guardia: No veo ningún caballo libre cerca"), true);
-			return;
-		}
-		this.montandoCaballo = true;
-		this.quieto = false;
-		this.tipoTrabajo = "NINGUNA";
-		boolean subio = this.startRiding(masCercano);
-		if (subio) {
-			this.playSound(SoundEvents.HORSE_SADDLE.value(), 1.0F, 1.0F);
-			sender.displayClientMessage(Component.literal("Guardia: ¡Montado en el caballo!"), true);
+		if (masCercano != null) {
+			this.tipoTrabajo = "NINGUNA";
+			this.quieto = false;
+			if (!masCercano.isTamed() && sender != null) {
+				masCercano.tameWithName(sender);
+			}
+			this.startRiding(masCercano, true, true);
+			this.playSound(SoundEvents.ITEM_PICKUP, 0.9F, 1.0F);
+			sender.displayClientMessage(Component.literal("Guardia: Montado en el caballo"), true);
 		} else {
-			this.getNavigation().moveTo(masCercano, 1.2D);
-			sender.displayClientMessage(Component.literal("Guardia: Yendo a montar el caballo"), true);
+			sender.displayClientMessage(Component.literal("Guardia: No hay caballos libres cerca"), true);
 		}
 	}
 
-	public void bajarCaballo(Player sender) {
-		if (this.level().isClientSide()) {
-			return;
-		}
-		this.montandoCaballo = false;
+	public void desmontarCaballo(Player sender) {
 		if (this.isPassenger()) {
 			this.stopRiding();
-			sender.displayClientMessage(Component.literal("Guardia: Bajando del caballo"), true);
+			sender.displayClientMessage(Component.literal("Guardia: Me he bajado del caballo"), true);
 		} else {
-			sender.displayClientMessage(Component.literal("Guardia: No estoy montado en ningún caballo"), true);
+			sender.displayClientMessage(Component.literal("Guardia: No estoy montado"), true);
 		}
-	}
-
-
-	private static String normalizarTexto(String s) {
-		if (s == null) {
-			return "";
-		}
-		String sinAcentos = Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
-		return sinAcentos.toLowerCase(Locale.ROOT).trim().replaceAll("\\s+", " ");
-	}
-
-	private void limpiarTrabajoDinamico() {
-		this.bloquesObjetivoDinamicos.clear();
-		this.nombreBloqueObjetivo = "";
-	}
-
-	private boolean configurarBloquesDesdeOrden(String consultaRaw) {
-		String consulta = normalizarTexto(consultaRaw);
-		consulta = consulta.replaceFirst("^(de |el |la |los |las |un |una |bloque de |bloques de |mineral de |minerales de |mena de |menas de )+", "").trim();
-		if (consulta.isEmpty()) {
-			return false;
-		}
-
-		this.bloquesObjetivoDinamicos.clear();
-		this.nombreBloqueObjetivo = consulta;
-
-		// 1. Alias frecuentes en espanol -> IDs o palabras clave en ingles de Minecraft
-		String aliasEn = switch (consulta) {
-			case "diamante", "diamantes" -> "diamond_ore";
-			case "hierro", "ierro" -> "iron_ore";
-			case "carbon" -> "coal_ore";
-			case "oro" -> "gold_ore";
-			case "esmeralda", "esmeraldas" -> "emerald_ore";
-			case "lapislazuli", "lapis" -> "lapis_ore";
-			case "redstone", "piedra rojiza" -> "redstone_ore";
-			case "cobre" -> "copper_ore";
-			case "cuarzo" -> "nether_quartz_ore";
-			case "escombros ancestrales", "netherita", "netherite", "ancient debris" -> "ancient_debris";
-			case "obsidiana", "odsidiana" -> "obsidian";
-			case "piedra" -> "stone";
-			case "adoquin", "piedra labrada", "cobblestone" -> "cobblestone";
-			case "pizarra profunda", "deepslate" -> "deepslate";
-			case "tierra" -> "dirt";
-			case "cesped", "pasto" -> "grass_block";
-			case "arena" -> "sand";
-			case "arena roja" -> "red_sand";
-			case "grava" -> "gravel";
-			case "arcilla" -> "clay";
-			case "arenisca" -> "sandstone";
-			case "granito" -> "granite";
-			case "diorita" -> "diorite";
-			case "andesita" -> "andesite";
-			case "toba", "tuff" -> "tuff";
-			case "calcita" -> "calcite";
-			case "amatista" -> "amethyst";
-			case "netherrack", "infiedra" -> "netherrack";
-			case "arena de almas" -> "soul_sand";
-			case "tierra de almas" -> "soul_soil";
-			case "basalto" -> "basalt";
-			case "piedra negra", "blackstone" -> "blackstone";
-			case "piedra luminosa", "glowstone" -> "glowstone";
-			case "piedra del end", "end stone" -> "end_stone";
-			case "hielo" -> "ice";
-			case "hielo compacto" -> "packed_ice";
-			case "hielo azul" -> "blue_ice";
-			case "nieve" -> "snow";
-			case "tronco", "troncos", "madera" -> "_log";
-			case "tablones" -> "_planks";
-			case "hojas" -> "_leaves";
-			case "ladrillos" -> "bricks";
-			case "ladrillos de piedra" -> "stone_bricks";
-			case "cristal", "vidrio" -> "glass";
-			case "lana" -> "_wool";
-			case "terracota" -> "terracotta";
-			case "hormigon", "concreto" -> "_concrete";
-			case "calabaza" -> "pumpkin";
-			case "sandia", "melon" -> "melon";
-			case "cana de azucar" -> "sugar_cane";
-			case "cactus" -> "cactus";
-			case "bambu" -> "bamboo";
-			case "esponja" -> "sponge";
-			case "prismarina" -> "prismarine";
-			case "magma", "bloque de magma" -> "magma_block";
-			case "musgo" -> "moss_block";
-			case "sculk" -> "sculk";
-			default -> null;
-		};
-
-		// Si la consulta no coincide y termina en 's' (ej. "esmeraldas", "ladrillos", "tablones"), probar singular
-		String consultaSingular = consulta;
-		if (consulta.endsWith("es") && consulta.length() > 3) {
-			consultaSingular = consulta.substring(0, consulta.length() - 2);
-		} else if (consulta.endsWith("s") && consulta.length() > 2) {
-			consultaSingular = consulta.substring(0, consulta.length() - 1);
-		}
-
-		String idConGuion = consulta.replace(' ', '_');
-		String idSingularGuion = consultaSingular.replace(' ', '_');
-		Identifier idDirecto = Identifier.tryParse(idConGuion.contains(":") ? idConGuion : "minecraft:" + idConGuion);
-		if (idDirecto != null && BuiltInRegistries.BLOCK.containsKey(idDirecto)) {
-			Block exacto = BuiltInRegistries.BLOCK.getValue(idDirecto);
-			if (exacto != Blocks.AIR && exacto != Blocks.BEDROCK) {
-				this.bloquesObjetivoDinamicos.add(exacto);
-			}
-		}
-
-		if (this.bloquesObjetivoDinamicos.isEmpty()) {
-			for (Block block : BuiltInRegistries.BLOCK) {
-				if (block == Blocks.AIR || block == Blocks.CAVE_AIR || block == Blocks.VOID_AIR || block == Blocks.BEDROCK) {
-					continue;
-				}
-				if (this.level() != null && block.defaultBlockState().getDestroySpeed(this.level(), BlockPos.ZERO) < 0.0F) {
-					continue;
-				}
-				Identifier key = BuiltInRegistries.BLOCK.getKey(block);
-				String path = key.getPath().toLowerCase(Locale.ROOT);
-				String nombreTraducido = normalizarTexto(block.getName().getString());
-
-				boolean coincideAlias = aliasEn != null && (path.equals(aliasEn) || path.endsWith(aliasEn) || path.contains(aliasEn));
-				boolean coincideId = path.equals(idConGuion)
-					|| path.contains(idConGuion)
-					|| path.equals(idSingularGuion)
-					|| path.contains(idSingularGuion);
-				boolean coincideNombre = !nombreTraducido.isEmpty()
-					&& (nombreTraducido.equals(consulta)
-						|| nombreTraducido.contains(consulta)
-						|| nombreTraducido.equals(consultaSingular)
-						|| nombreTraducido.contains(consultaSingular));
-
-				if (coincideAlias || coincideId || coincideNombre) {
-					this.bloquesObjetivoDinamicos.add(block);
-				}
-			}
-		}
-
-		// Evitar que "piedra" o "arena" incluyan variantes no deseadas si hubo coincidencia exacta
-		if (consulta.equals("piedra")) {
-			this.bloquesObjetivoDinamicos.clear();
-			this.bloquesObjetivoDinamicos.add(Blocks.STONE);
-			this.bloquesObjetivoDinamicos.add(Blocks.DEEPSLATE);
-			this.bloquesObjetivoDinamicos.add(Blocks.COBBLESTONE);
-		} else if (consulta.equals("tierra")) {
-			this.bloquesObjetivoDinamicos.clear();
-			this.bloquesObjetivoDinamicos.add(Blocks.DIRT);
-			this.bloquesObjetivoDinamicos.add(Blocks.GRASS_BLOCK);
-			this.bloquesObjetivoDinamicos.add(Blocks.COARSE_DIRT);
-			this.bloquesObjetivoDinamicos.add(Blocks.PODZOL);
-			this.bloquesObjetivoDinamicos.add(Blocks.ROOTED_DIRT);
-		} else if (consulta.equals("obsidiana") || consulta.equals("odsidiana")) {
-			this.bloquesObjetivoDinamicos.clear();
-			this.bloquesObjetivoDinamicos.add(Blocks.OBSIDIAN);
-			this.bloquesObjetivoDinamicos.add(Blocks.CRYING_OBSIDIAN);
-		} else if (consulta.equals("diamante") || consulta.equals("diamantes")) {
-			this.bloquesObjetivoDinamicos.clear();
-			this.bloquesObjetivoDinamicos.add(Blocks.DIAMOND_ORE);
-			this.bloquesObjetivoDinamicos.add(Blocks.DEEPSLATE_DIAMOND_ORE);
-		} else if (consulta.equals("hierro") || consulta.equals("ierro")) {
-			this.bloquesObjetivoDinamicos.clear();
-			this.bloquesObjetivoDinamicos.add(Blocks.IRON_ORE);
-			this.bloquesObjetivoDinamicos.add(Blocks.DEEPSLATE_IRON_ORE);
-		} else if (consulta.equals("carbon")) {
-			this.bloquesObjetivoDinamicos.clear();
-			this.bloquesObjetivoDinamicos.add(Blocks.COAL_ORE);
-			this.bloquesObjetivoDinamicos.add(Blocks.DEEPSLATE_COAL_ORE);
-		} else if (consulta.equals("oro")) {
-			this.bloquesObjetivoDinamicos.clear();
-			this.bloquesObjetivoDinamicos.add(Blocks.GOLD_ORE);
-			this.bloquesObjetivoDinamicos.add(Blocks.DEEPSLATE_GOLD_ORE);
-			this.bloquesObjetivoDinamicos.add(Blocks.NETHER_GOLD_ORE);
-		}
-
-		return !this.bloquesObjetivoDinamicos.isEmpty();
-	}
-
-	private String elegirModoHerramientaParaBloques() {
-		for (Block b : this.bloquesObjetivoDinamicos) {
-			BlockState st = b.defaultBlockState();
-			if (st.is(BlockTags.MINEABLE_WITH_AXE)) {
-				return "MADERA";
-			}
-			if (st.is(BlockTags.MINEABLE_WITH_SHOVEL)) {
-				return "PALA";
-			}
-		}
-		return "MINERIA";
-	}
-
-
-	private void limpiarObjetivoCaza() {
-		this.nombreEntidadObjetivo = "";
-		this.entidadesObjetivoDinamicas.clear();
-	}
-
-	public boolean esEntidadCazaValida(@Nullable LivingEntity entidad) {
-		if (entidad == null || !entidad.isAlive() || entidad == this) {
-			return false;
-		}
-		if (entidad instanceof Player || this.esAmigoOPropiaFamilia(entidad)) {
-			return false;
-		}
-		if (this.entidadesObjetivoDinamicas.isEmpty() && !this.nombreEntidadObjetivo.isEmpty()) {
-			this.configurarEntidadDesdeOrden(this.nombreEntidadObjetivo);
-		}
-		return this.entidadesObjetivoDinamicas.contains(entidad.getType());
-	}
-
-	private boolean configurarEntidadDesdeOrden(String consultaRaw) {
-		String consulta = normalizarTexto(consultaRaw);
-		consulta = consulta.replaceFirst("^(a |al |los |las |un |una |unos |unas )+", "").trim();
-		if (consulta.isEmpty()) {
-			return false;
-		}
-
-		this.entidadesObjetivoDinamicas.clear();
-		this.nombreEntidadObjetivo = consulta;
-
-		String aliasEn = switch (consulta) {
-			case "vaca", "vacas" -> "cow";
-			case "cerdo", "cerdos", "puerco", "puercos" -> "pig";
-			case "oveja", "ovejas" -> "sheep";
-			case "gallina", "gallinas", "pollo", "pollos" -> "chicken";
-			case "caballo", "caballos" -> "horse";
-			case "burro", "burros" -> "donkey";
-			case "mula", "mulas" -> "mule";
-			case "lobo", "lobos", "perro", "perros" -> "wolf";
-			case "gato", "gatos" -> "cat";
-			case "zorro", "zorros" -> "fox";
-			case "abeja", "abejas" -> "bee";
-			case "rana", "ranas" -> "frog";
-			case "cabra", "cabras" -> "goat";
-			case "llama", "llamas" -> "llama";
-			case "camello", "camellos" -> "camel";
-			case "panda", "pandas" -> "panda";
-			case "oso polar", "osos polares" -> "polar_bear";
-			case "delfin", "delfines" -> "dolphin";
-			case "ajolote", "ajolotes", "axolote", "axolotes" -> "axolotl";
-			case "calamar", "calamares" -> "squid";
-			case "calamar luminoso", "calamares luminosos" -> "glow_squid";
-			case "tortuga", "tortugas" -> "turtle";
-			case "murcielago", "murcielagos" -> "bat";
-			case "aldeano", "aldeanos" -> "villager";
-			case "golem de hierro", "golems de hierro" -> "iron_golem";
-			case "champivaca", "champivacas" -> "mooshroom";
-			case "zombi", "zombie", "zombis", "zombies" -> "zombie";
-			case "esqueleto", "esqueletos" -> "skeleton";
-			case "arana", "aranas" -> "spider";
-			case "creeper", "creepers" -> "creeper";
-			case "enderman", "endermans" -> "enderman";
-			case "bruja", "brujas" -> "witch";
-			case "slime", "slimes" -> "slime";
-			case "cubo de magma", "cubos de magma" -> "magma_cube";
-			case "ghast", "ghasts" -> "ghast";
-			case "piglin", "piglins" -> "piglin";
-			case "hoglin", "hoglins" -> "hoglin";
-			case "blaze", "blazes" -> "blaze";
-			case "guardian", "guardianes" -> "guardian";
-			case "shulker", "shulkers" -> "shulker";
-			case "warden", "wardens" -> "warden";
-			case "dragon", "dragon del end" -> "ender_dragon";
-			case "wither" -> "wither";
-			default -> null;
-		};
-
-		String singular = consulta;
-		if (consulta.endsWith("es") && consulta.length() > 3) {
-			singular = consulta.substring(0, consulta.length() - 2);
-		} else if (consulta.endsWith("s") && consulta.length() > 2) {
-			singular = consulta.substring(0, consulta.length() - 1);
-		}
-
-		String idConGuion = consulta.replace(' ', '_');
-		String idSingular = singular.replace(' ', '_');
-
-		Identifier idDirecto = Identifier.tryParse(idConGuion.contains(":") ? idConGuion : "minecraft:" + idConGuion);
-		if (idDirecto != null && BuiltInRegistries.ENTITY_TYPE.containsKey(idDirecto)) {
-			EntityType<?> tipo = BuiltInRegistries.ENTITY_TYPE.getValue(idDirecto);
-			if (tipo != null && tipo != EntityType.PLAYER) {
-				this.entidadesObjetivoDinamicas.add(tipo);
-			}
-		}
-
-		if (this.entidadesObjetivoDinamicas.isEmpty()) {
-			for (EntityType<?> tipo : BuiltInRegistries.ENTITY_TYPE) {
-				if (tipo == EntityType.PLAYER) {
-					continue;
-				}
-				Identifier key = BuiltInRegistries.ENTITY_TYPE.getKey(tipo);
-				String path = key.getPath().toLowerCase(Locale.ROOT);
-				String nombreTraducido = normalizarTexto(tipo.getDescription().getString());
-
-				boolean coincideAlias = aliasEn != null && (path.equals(aliasEn) || path.endsWith("_" + aliasEn) || path.contains(aliasEn));
-				boolean coincideId = path.equals(idConGuion)
-					|| path.contains(idConGuion)
-					|| path.equals(idSingular)
-					|| path.contains(idSingular);
-				boolean coincideNombre = !nombreTraducido.isEmpty()
-					&& (nombreTraducido.equals(consulta)
-						|| nombreTraducido.contains(consulta)
-						|| nombreTraducido.equals(singular)
-						|| nombreTraducido.contains(singular));
-
-				if (coincideAlias || coincideId || coincideNombre) {
-					this.entidadesObjetivoDinamicas.add(tipo);
-				}
-			}
-		}
-
-		return !this.entidadesObjetivoDinamicas.isEmpty();
 	}
 
 	public void recibirOrdenChat(String texto, Player sender) {
@@ -583,24 +274,18 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		}
 
 		if (texto.equals("monta")) {
-			this.montarCaballoCercano(sender);
+			this.intentarMontarCaballo(sender);
 			return;
 		}
 
 		if (texto.equals("baja")) {
-			this.bajarCaballo(sender);
+			this.desmontarCaballo(sender);
 			return;
 		}
 
 		if (texto.equals("para")) {
 			this.tipoTrabajo = "NINGUNA";
-			this.limpiarTrabajoDinamico();
-			this.limpiarObjetivoCaza();
 			this.quieto = true;
-			this.montandoCaballo = false;
-			if (this.isPassenger()) {
-				this.stopRiding();
-			}
 			this.getNavigation().stop();
 			this.equiparHerramienta("COMBATE");
 			sender.displayClientMessage(Component.literal("Guardia: Detenido y vigilando"), true);
@@ -609,75 +294,55 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 
 		if (texto.equals("sigueme")) {
 			this.tipoTrabajo = "NINGUNA";
-			this.limpiarTrabajoDinamico();
-			this.limpiarObjetivoCaza();
 			this.quieto = false;
-			this.montandoCaballo = false;
-			if (this.isPassenger()) {
-				this.stopRiding();
-			}
 			this.equiparHerramienta("COMBATE");
 			sender.displayClientMessage(Component.literal("Guardia: Siguiéndote"), true);
 			return;
 		}
 
-		if (texto.startsWith("tala")) {
-			String extraTala = texto.length() > 4 ? texto.substring(4).trim() : "";
-			this.quieto = false;
-			this.montandoCaballo = false;
+		if (texto.startsWith("tala") || texto.contains("madera") || texto.contains("tronco")) {
 			if (this.isPassenger()) {
 				this.stopRiding();
 			}
+			this.tipoTrabajo = "MADERA";
+			this.quieto = false;
 			this.avisoMochilaLlena = false;
-			if (!extraTala.isEmpty() && this.configurarBloquesDesdeOrden(extraTala)) {
-				this.tipoTrabajo = "DINAMICO";
-				this.equiparHerramienta(this.elegirModoHerramientaParaBloques());
-				sender.displayClientMessage(Component.literal("Guardia: Talando/buscando " + this.nombreBloqueObjetivo), true);
-			} else {
-				this.limpiarTrabajoDinamico();
-				this.tipoTrabajo = "MADERA";
-				this.equiparHerramienta("MADERA");
-				sender.displayClientMessage(Component.literal("Guardia: Buscando madera para talar"), true);
-			}
+			this.equiparHerramienta("MADERA");
+			sender.displayClientMessage(Component.literal("Guardia: Buscando madera para talar"), true);
 			return;
 		}
 
 		if (texto.startsWith("mina ")) {
-			String bloquePedido = texto.substring(5).trim();
-			this.quieto = false;
-			this.montandoCaballo = false;
 			if (this.isPassenger()) {
 				this.stopRiding();
 			}
-			this.avisoMochilaLlena = false;
-
-			if (this.configurarBloquesDesdeOrden(bloquePedido)) {
-				this.limpiarObjetivoCaza();
-				this.tipoTrabajo = "DINAMICO";
-				this.equiparHerramienta(this.elegirModoHerramientaParaBloques());
-				sender.displayClientMessage(Component.literal("Guardia: Buscando y minando " + this.nombreBloqueObjetivo), true);
-			} else {
-				sender.displayClientMessage(Component.literal("Guardia: No reconozco el bloque '" + bloquePedido + "'"), true);
-			}
-			return;
-		}
-
-		if (texto.startsWith("mata ") || texto.startsWith("caza ")) {
-			String entidadPedida = texto.substring(5).trim();
 			this.quieto = false;
-			this.montandoCaballo = false;
-			if (this.isPassenger()) {
-				this.stopRiding();
-			}
 			this.avisoMochilaLlena = false;
-			if (this.configurarEntidadDesdeOrden(entidadPedida)) {
-				this.limpiarTrabajoDinamico();
-				this.tipoTrabajo = "CAZA";
-				this.equiparHerramienta("COMBATE");
-				sender.displayClientMessage(Component.literal("Guardia: Cazando " + this.nombreEntidadObjetivo), true);
+			if (texto.contains("tierra")) {
+				this.tipoTrabajo = "TIERRA";
+				this.equiparHerramienta("PALA");
+				sender.displayClientMessage(Component.literal("Guardia: Excavando tierra"), true);
+				return;
+			} else if (texto.contains("obsidiana") || texto.contains("odsidiana")) {
+				this.tipoTrabajo = "OBSIDIANA";
+				sender.displayClientMessage(Component.literal("Guardia: Buscando obsidiana"), true);
+			} else if (texto.contains("diamante")) {
+				this.tipoTrabajo = "DIAMANTE";
+				sender.displayClientMessage(Component.literal("Guardia: Buscando diamantes"), true);
+			} else if (texto.contains("hierro")) {
+				this.tipoTrabajo = "HIERRO";
+				sender.displayClientMessage(Component.literal("Guardia: Buscando hierro"), true);
+			} else if (texto.contains("carbon") || texto.contains("carbón")) {
+				this.tipoTrabajo = "CARBON";
+				sender.displayClientMessage(Component.literal("Guardia: Buscando carbón"), true);
+			} else if (texto.contains("oro")) {
+				this.tipoTrabajo = "ORO";
+				sender.displayClientMessage(Component.literal("Guardia: Buscando oro"), true);
 			} else {
-				sender.displayClientMessage(Component.literal("Guardia: No reconozco la entidad '" + entidadPedida + "'"), true);
+				this.tipoTrabajo = "PIEDRA";
+				sender.displayClientMessage(Component.literal("Guardia: Minando piedra"), true);
 			}
+			this.equiparHerramienta("MINERIA");
 		}
 	}
 
@@ -711,56 +376,28 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		this.actualizarModoCombate();
 	}
 
-	private boolean puedeTeletransportarseA(BlockPos pos) {
-		Level level = this.level();
-		BlockState suelo = level.getBlockState(pos.below());
-		if (!suelo.blocksMotion() || suelo.getFluidState().is(Fluids.LAVA)) {
-			return false;
+	public void equiparMejorHerramientaPara(BlockState state) {
+		if (this.level() == null || this.level().isClientSide()) {
+			return;
 		}
-		BlockState pies = level.getBlockState(pos);
-		BlockState cabeza = level.getBlockState(pos.above());
-		return !pies.blocksMotion()
-			&& !cabeza.blocksMotion()
-			&& pies.getFluidState().isEmpty()
-			&& cabeza.getFluidState().isEmpty();
-	}
-
-	private void teletransportarCercaDe(Player dueno) {
-		BlockPos base = dueno.blockPosition();
-		for (int intento = 0; intento < 15; intento++) {
-			int dx = this.random.nextInt(5) - 2;
-			int dz = this.random.nextInt(5) - 2;
-			if (dx == 0 && dz == 0) {
-				continue;
+		if ((state.is(BlockTags.MINEABLE_WITH_SHOVEL) || state.is(BlockTags.DIRT)) && !this.palaGuardada.isEmpty()) {
+			if (!this.getMainHandItem().is(ItemTags.SHOVELS)) {
+				this.equiparHerramienta("PALA");
 			}
-			for (int dy = -2; dy <= 3; dy++) {
-				BlockPos candidato = base.offset(dx, dy, dz);
-				if (this.puedeTeletransportarseA(candidato)) {
-					Entity vehiculo = this.getVehicle();
-					this.getNavigation().stop();
-					if (vehiculo != null && vehiculo.isAlive()) {
-						vehiculo.teleportTo(candidato.getX() + 0.5D, candidato.getY(), candidato.getZ() + 0.5D);
-					} else {
-						this.teleportTo(candidato.getX() + 0.5D, candidato.getY(), candidato.getZ() + 0.5D);
-					}
-					this.fallDistance = 0.0F;
-					return;
-				}
+		} else if ((state.is(BlockTags.MINEABLE_WITH_AXE) || state.is(BlockTags.LOGS)) && !this.hachaGuardada.isEmpty()) {
+			if (!this.getMainHandItem().is(ItemTags.AXES)) {
+				this.equiparHerramienta("MADERA");
 			}
-		}
-		int ySuperficie = this.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, base.getX() + 1, base.getZ() + 1);
-		BlockPos respaldo = new BlockPos(base.getX() + 1, ySuperficie, base.getZ() + 1);
-		if (this.puedeTeletransportarseA(respaldo)) {
-			this.getNavigation().stop();
-			this.teleportTo(respaldo.getX() + 0.5D, respaldo.getY(), respaldo.getZ() + 0.5D);
-			this.fallDistance = 0.0F;
+		} else if (!this.picoGuardado.isEmpty()) {
+			if (!this.getMainHandItem().is(ItemTags.PICKAXES)) {
+				this.equiparHerramienta("MINERIA");
+			}
 		}
 	}
 
 	@Override
 	protected void registerGoals() {
 		this.goalSelector.addGoal(0, new FloatGoal(this));
-		this.goalSelector.addGoal(2, new CazarEntidadGoal(this));
 		this.goalSelector.addGoal(3, new TrabajarGoal(this));
 		this.goalSelector.addGoal(4, new SeguirDuenoGoal(this, 1.15D, 4.0F, 2.0F));
 		this.goalSelector.addGoal(6, new WaterAvoidingRandomStrollGoal(this, 0.8D));
@@ -768,14 +405,15 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		this.goalSelector.addGoal(8, new RandomLookAroundGoal(this));
 
 		this.targetSelector.addGoal(1, new DefenderDuenoGoal(this));
-		this.targetSelector.addGoal(2, new AtacarObjetivoDuenoGoal(this));
+		this.targetSelector.addGoal(2, new AyudarDuenoGoal(this));
 		this.targetSelector.addGoal(3, new HurtByTargetGoal(this) {
 			@Override
 			public boolean canUse() {
-				if (!super.canUse()) {
+				LivingEntity atacante = AldeanoGuardiaEntity.this.getLastHurtByMob();
+				if (AldeanoGuardiaEntity.this.esAliado(atacante)) {
 					return false;
 				}
-				return !AldeanoGuardiaEntity.this.esAmigoOPropiaFamilia(this.mob.getLastHurtByMob());
+				return super.canUse();
 			}
 		});
 		this.targetSelector.addGoal(4, new NearestAttackableTargetGoal<>(
@@ -784,7 +422,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			10,
 			true,
 			false,
-			(target, level) -> !this.esAmigoOPropiaFamilia(target)
+			(target, serverLevel) -> !this.esAliado(target)
 		));
 
 		this.actualizarModoCombate();
@@ -798,88 +436,28 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			return;
 		}
 
-		// Asegurar que nunca mantenga de objetivo al dueño ni a otro guardia amigo
 		LivingEntity objetivo = this.getTarget();
-		if (objetivo != null && (!objetivo.isAlive() || this.esAmigoOPropiaFamilia(objetivo))) {
+		if (this.esAliado(objetivo)) {
 			this.setTarget(null);
 			objetivo = null;
 		}
 
-		// Reacción inmediata estilo lobo: defender al dueño si le pegan o atacar a quien el dueño golpeó
-		Player duenoActual = this.getDueno();
-		if (duenoActual != null && duenoActual.isAlive() && !duenoActual.isSpectator() && duenoActual.level() == this.level()) {
-			LivingEntity candidatoCombate = null;
-
-			LivingEntity atacanteDueno = duenoActual.getLastHurtByMob();
-			if (atacanteDueno != null
-				&& atacanteDueno.isAlive()
-				&& !this.esAmigoOPropiaFamilia(atacanteDueno)
-				&& (duenoActual.tickCount - duenoActual.getLastHurtByMobTimestamp()) <= 100
-				&& this.distanceToSqr(atacanteDueno) <= 576.0D) {
-				candidatoCombate = atacanteDueno;
-			}
-
-			if (candidatoCombate == null) {
-				LivingEntity golpeadoPorDueno = duenoActual.getLastHurtMob();
-				if (golpeadoPorDueno != null
-					&& golpeadoPorDueno.isAlive()
-					&& !this.esAmigoOPropiaFamilia(golpeadoPorDueno)
-					&& (duenoActual.tickCount - duenoActual.getLastHurtMobTimestamp()) <= 100
-					&& this.distanceToSqr(golpeadoPorDueno) <= 576.0D) {
-					candidatoCombate = golpeadoPorDueno;
-				}
-			}
-
-			if (candidatoCombate != null && this.getTarget() != candidatoCombate) {
-				if (this.quieto) {
-					this.quieto = false;
-				}
-				if (!this.tipoTrabajo.equals("NINGUNA")) {
-					this.tipoTrabajo = "NINGUNA";
-				}
-				this.equiparHerramienta("COMBATE");
-				this.setTarget(candidatoCombate);
-				objetivo = candidatoCombate;
-			}
-
-			// Teletransporte si está siguiendo al dueño y este se aleja más de 16 bloques (16*16 = 256)
-			if (this.cooldownTeletransporte > 0) {
-				this.cooldownTeletransporte--;
-			} else if (!this.quieto
-				&& this.tipoTrabajo.equals("NINGUNA")
-				&& (objetivo == null || !objetivo.isAlive())
-				&& this.distanceToSqr(duenoActual) > 256.0D) {
-				this.teletransportarCercaDe(duenoActual);
-				this.cooldownTeletransporte = 20;
-			}
-		}
-
-		// Si pidió montar caballo pero aún no subió, acercarse al caballo libre más cercano
-		if (this.montandoCaballo && !this.isPassenger()) {
-			List<AbstractHorse> caballos = this.level().getEntitiesOfClass(
-				AbstractHorse.class,
-				this.getBoundingBox().inflate(16.0D),
-				h -> h.isAlive() && !h.isVehicle()
-			);
-			AbstractHorse masCercano = null;
-			double mejorDist = Double.MAX_VALUE;
-			for (AbstractHorse caballo : caballos) {
-				double d = this.distanceToSqr(caballo);
-				if (d < mejorDist) {
-					mejorDist = d;
-					masCercano = caballo;
-				}
-			}
-			if (masCercano != null) {
-				if (mejorDist <= 9.0D) {
-					this.startRiding(masCercano);
+		// Control del caballo si va montado
+		if (this.isPassenger() && this.getVehicle() instanceof AbstractHorse caballo) {
+			LivingEntity destino = objetivo != null && objetivo.isAlive() ? objetivo : (!this.quieto ? this.getDueno() : null);
+			if (destino != null && destino.isAlive()) {
+				double distMin = objetivo != null ? 9.0D : 16.0D;
+				if (caballo.distanceToSqr(destino) > distMin) {
+					caballo.getNavigation().moveTo(destino, 1.35D);
 				} else {
-					this.getNavigation().moveTo(masCercano, 1.2D);
+					caballo.getNavigation().stop();
 				}
+			} else {
+				caballo.getNavigation().stop();
 			}
 		}
 
-		// 1. Cambiar a arma/espada/arco/ballesta automáticamente si hay peligro en combate
+		// 1. Cambiar a espada/arco/ballesta automáticamente si hay peligro en combate
 		if (objetivo != null && objetivo.isAlive()) {
 			ItemStack mano = this.getMainHandItem();
 			if ((mano.is(ItemTags.PICKAXES) || mano.is(ItemTags.AXES) || mano.is(ItemTags.SHOVELS)) && !this.armaGuardada.isEmpty()) {
@@ -930,7 +508,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			if (amenaza == null) {
 				var flechas = this.level().getEntitiesOfClass(AbstractArrow.class, this.getBoundingBox().inflate(8.0D));
 				for (AbstractArrow f : flechas) {
-					if (!f.onGround() && f.getOwner() != this && f.getDeltaMovement().lengthSqr() > 0.05D) {
+					if (!f.onGround() && f.getOwner() != this && !(f.getOwner() instanceof LivingEntity le && this.esAliado(le)) && f.getDeltaMovement().lengthSqr() > 0.05D) {
 						amenaza = f.getOwner() instanceof LivingEntity le ? le : null;
 						if (amenaza == null) {
 							this.getLookControl().setLookAt(f, 30.0F, 30.0F);
@@ -956,7 +534,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			boolean hayFlechaCerca = !this.level().getEntitiesOfClass(
 				AbstractArrow.class,
 				this.getBoundingBox().inflate(8.0D),
-				f -> !f.onGround() && f.getOwner() != this && f.getDeltaMovement().lengthSqr() > 0.05D
+				f -> !f.onGround() && f.getOwner() != this && !(f.getOwner() instanceof LivingEntity le && this.esAliado(le)) && f.getDeltaMovement().lengthSqr() > 0.05D
 			).isEmpty();
 
 			if (amenaza != null || hayFlechaCerca) {
@@ -999,7 +577,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 	public InteractionResult mobInteract(Player player, InteractionHand hand) {
 		ItemStack stack = player.getItemInHand(hand);
 
-		// Agachado (Shift + clic derecho): abrir la mochila del guardia
 		if (player.isShiftKeyDown() && hand == InteractionHand.MAIN_HAND) {
 			if (!this.level().isClientSide()) {
 				if (this.duenoUuid == null) {
@@ -1118,9 +695,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 				if (!anterior.isEmpty()) {
 					this.spawnAtLocation((ServerLevel) this.level(), anterior);
 				}
-				if (esBallesta) {
-					player.displayClientMessage(Component.literal("Ballesta equipada"), true);
-				}
 				this.actualizarModoCombate();
 				return InteractionResult.SUCCESS;
 			}
@@ -1164,8 +738,8 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		this.goalSelector.removeGoal(this.metaArco);
 		this.goalSelector.removeGoal(this.metaCuerpoACuerpo);
 
-		var mano = this.getMainHandItem().getItem();
-		if (mano instanceof BowItem || mano instanceof CrossbowItem) {
+		ItemStack arma = this.getMainHandItem();
+		if (arma.getItem() instanceof BowItem || arma.getItem() instanceof CrossbowItem) {
 			this.goalSelector.addGoal(2, this.metaArco);
 		} else {
 			this.goalSelector.addGoal(2, this.metaCuerpoACuerpo);
@@ -1174,26 +748,18 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 
 	@Override
 	public void performRangedAttack(LivingEntity objetivo, float fuerza) {
-		if (objetivo == null || this.esAmigoOPropiaFamilia(objetivo)) {
-			return;
-		}
-		ItemStack arma = this.getMainHandItem();
-		boolean esBallesta = arma.getItem() instanceof CrossbowItem;
-		ItemStack flechaItem = this.getProjectile(arma);
-		var flecha = ProjectileUtil.getMobArrow(this, flechaItem, fuerza, arma);
+		ItemStack arco = this.getMainHandItem();
+		boolean esBallesta = arco.getItem() instanceof CrossbowItem;
+		ItemStack flechaItem = this.getProjectile(arco);
+		var flecha = ProjectileUtil.getMobArrow(this, flechaItem, esBallesta ? 1.0F : fuerza, arco);
 
 		double dx = objetivo.getX() - this.getX();
 		double dy = objetivo.getY(0.3333333333333333D) - flecha.getY();
 		double dz = objetivo.getZ() - this.getZ();
 		double distancia = Math.sqrt(dx * dx + dz * dz);
 
-		if (esBallesta) {
-			flecha.shoot(dx, dy + distancia * 0.1D, dz, 2.4F, 4.0F);
-			this.playSound(SoundEvents.CROSSBOW_SHOOT, 1.0F, 1.0F);
-		} else {
-			flecha.shoot(dx, dy + distancia * 0.2D, dz, 1.6F, 8.0F);
-			this.playSound(SoundEvents.SKELETON_SHOOT, 1.0F, 1.0F);
-		}
+		flecha.shoot(dx, dy + distancia * (esBallesta ? 0.1D : 0.2D), dz, esBallesta ? 2.2F : 1.6F, esBallesta ? 4.0F : 8.0F);
+		this.playSound(SoundEvents.SKELETON_SHOOT, 1.0F, esBallesta ? 1.2F : 1.0F);
 		this.level().addFreshEntity(flecha);
 	}
 
@@ -1207,15 +773,8 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			output.putString("NombreDueno", this.nombreDueno);
 		}
 		output.putBoolean("Quieto", this.quieto);
-		output.putBoolean("MontandoCaballo", this.montandoCaballo);
 		output.putInt("PanesGuardados", this.panesGuardados);
 		output.putString("TipoTrabajo", this.tipoTrabajo);
-		if (this.nombreBloqueObjetivo != null && !this.nombreBloqueObjetivo.isEmpty()) {
-			output.putString("NombreBloqueObjetivo", this.nombreBloqueObjetivo);
-		}
-		if (this.nombreEntidadObjetivo != null && !this.nombreEntidadObjetivo.isEmpty()) {
-			output.putString("NombreEntidadObjetivo", this.nombreEntidadObjetivo);
-		}
 		ContainerHelper.saveAllItems(output, this.mochila.getItems());
 		if (!this.armaGuardada.isEmpty()) {
 			output.store("ArmaGuardada", ItemStack.CODEC, this.armaGuardada);
@@ -1243,17 +802,8 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		this.nombreDueno = input.getStringOr("NombreDueno", "");
 		this.actualizarNickDueno();
 		this.quieto = input.getBooleanOr("Quieto", false);
-		this.montandoCaballo = input.getBooleanOr("MontandoCaballo", false);
 		this.panesGuardados = input.getIntOr("PanesGuardados", 0);
 		this.tipoTrabajo = input.getStringOr("TipoTrabajo", "NINGUNA");
-		this.nombreBloqueObjetivo = input.getStringOr("NombreBloqueObjetivo", "");
-		if (this.tipoTrabajo.equals("DINAMICO") && !this.nombreBloqueObjetivo.isEmpty() && this.level() != null) {
-			this.configurarBloquesDesdeOrden(this.nombreBloqueObjetivo);
-		}
-		this.nombreEntidadObjetivo = input.getStringOr("NombreEntidadObjetivo", "");
-		if (this.tipoTrabajo.equals("CAZA") && !this.nombreEntidadObjetivo.isEmpty()) {
-			this.configurarEntidadDesdeOrden(this.nombreEntidadObjetivo);
-		}
 		ContainerHelper.loadAllItems(input, this.mochila.getItems());
 		this.armaGuardada = input.read("ArmaGuardada", ItemStack.CODEC).orElse(ItemStack.EMPTY);
 		this.picoGuardado = input.read("PicoGuardado", ItemStack.CODEC).orElse(ItemStack.EMPTY);
@@ -1262,11 +812,13 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		this.actualizarModoCombate();
 	}
 
-	private static class DefenderDuenoGoal extends Goal {
+	private static class DefenderDuenoGoal extends TargetGoal {
 		private final AldeanoGuardiaEntity guardia;
-		private LivingEntity atacanteObjetivo;
+		private LivingEntity atacanteDueno;
+		private int timestamp;
 
 		public DefenderDuenoGoal(AldeanoGuardiaEntity guardia) {
+			super(guardia, false);
 			this.guardia = guardia;
 			this.setFlags(EnumSet.of(Goal.Flag.TARGET));
 		}
@@ -1274,58 +826,35 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		@Override
 		public boolean canUse() {
 			Player dueno = this.guardia.getDueno();
-			if (dueno == null || !dueno.isAlive() || dueno.isSpectator()) {
+			if (dueno == null) {
 				return false;
 			}
-			LivingEntity ultimoAtacante = dueno.getLastHurtByMob();
-			if (ultimoAtacante != null
-				&& ultimoAtacante.isAlive()
-				&& !this.guardia.esAmigoOPropiaFamilia(ultimoAtacante)
-				&& this.guardia.distanceToSqr(ultimoAtacante) <= 576.0D) {
-				this.atacanteObjetivo = ultimoAtacante;
-				return true;
+			this.atacanteDueno = dueno.getLastHurtByMob();
+			int i = dueno.getLastHurtByMobTimestamp();
+			if (i == this.timestamp || this.atacanteDueno == null || this.guardia.esAliado(this.atacanteDueno)) {
+				return false;
 			}
-			List<LivingEntity> cercanos = this.guardia.level().getEntitiesOfClass(
-				LivingEntity.class,
-				dueno.getBoundingBox().inflate(16.0D),
-				ent -> ent != null
-					&& ent.isAlive()
-					&& !this.guardia.esAmigoOPropiaFamilia(ent)
-					&& ent.getLastHurtMob() == dueno
-			);
-			if (!cercanos.isEmpty()) {
-				this.atacanteObjetivo = cercanos.get(0);
-				return true;
-			}
-			return false;
-		}
-
-		@Override
-		public void stop() {
-			this.atacanteObjetivo = null;
-			this.guardia.setTarget(null);
+			return this.canAttack(this.atacanteDueno, TargetingConditions.DEFAULT);
 		}
 
 		@Override
 		public void start() {
-			this.guardia.setTarget(this.atacanteObjetivo);
+			this.mob.setTarget(this.atacanteDueno);
+			Player dueno = this.guardia.getDueno();
+			if (dueno != null) {
+				this.timestamp = dueno.getLastHurtByMobTimestamp();
+			}
 			super.start();
-		}
-
-		@Override
-		public boolean canContinueToUse() {
-			LivingEntity actual = this.guardia.getTarget();
-			return actual != null
-				&& actual.isAlive()
-				&& !this.guardia.esAmigoOPropiaFamilia(actual);
 		}
 	}
 
-	private static class AtacarObjetivoDuenoGoal extends Goal {
+	private static class AyudarDuenoGoal extends TargetGoal {
 		private final AldeanoGuardiaEntity guardia;
 		private LivingEntity objetivoDueno;
+		private int timestamp;
 
-		public AtacarObjetivoDuenoGoal(AldeanoGuardiaEntity guardia) {
+		public AyudarDuenoGoal(AldeanoGuardiaEntity guardia) {
+			super(guardia, false);
 			this.guardia = guardia;
 			this.setFlags(EnumSet.of(Goal.Flag.TARGET));
 		}
@@ -1333,40 +862,35 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		@Override
 		public boolean canUse() {
 			Player dueno = this.guardia.getDueno();
-			if (dueno == null || !dueno.isAlive() || dueno.isSpectator()) {
+			if (dueno == null) {
 				return false;
 			}
-			LivingEntity victima = dueno.getLastHurtMob();
-			if (victima != null
-				&& victima.isAlive()
-				&& !this.guardia.esAmigoOPropiaFamilia(victima)
-				&& this.guardia.distanceToSqr(victima) <= 576.0D) {
-				this.objetivoDueno = victima;
-				return true;
+			this.objetivoDueno = dueno.getLastHurtMob();
+			int i = dueno.getLastHurtMobTimestamp();
+			if (i == this.timestamp || this.objetivoDueno == null || this.guardia.esAliado(this.objetivoDueno)) {
+				return false;
 			}
-			return false;
+			return this.canAttack(this.objetivoDueno, TargetingConditions.DEFAULT);
 		}
 
 		@Override
 		public void start() {
-			this.guardia.setTarget(this.objetivoDueno);
+			this.mob.setTarget(this.objetivoDueno);
+			Player dueno = this.guardia.getDueno();
+			if (dueno != null) {
+				this.timestamp = dueno.getLastHurtMobTimestamp();
+			}
 			super.start();
-		}
-
-		@Override
-		public boolean canContinueToUse() {
-			LivingEntity actual = this.guardia.getTarget();
-			return actual != null
-				&& actual.isAlive()
-				&& !this.guardia.esAmigoOPropiaFamilia(actual);
 		}
 	}
 
 	private static class TrabajarGoal extends Goal {
 		private final AldeanoGuardiaEntity guardia;
+		private final List<BlockPos> bloquesPilar = new ArrayList<>();
 		private BlockPos objetivoPos;
 		private int ticksSinAvance = 0;
 		private int cooldownAccion = 0;
+		private int reescanearCooldown = 0;
 
 		public TrabajarGoal(AldeanoGuardiaEntity guardia) {
 			this.guardia = guardia;
@@ -1375,19 +899,14 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 
 		@Override
 		public boolean canUse() {
-			if (this.guardia.estaQuieto() || this.guardia.estaMontandoCaballo() || this.guardia.getTarget() != null) {
+			if (this.guardia.estaQuieto() || this.guardia.getTarget() != null || this.guardia.isPassenger()) {
 				return false;
+			}
+			if (!this.bloquesPilar.isEmpty()) {
+				return true;
 			}
 			if (this.guardia.getTipoTrabajo().equals("NINGUNA")) {
 				return false;
-			}
-			if (this.guardia.getTipoTrabajo().equals("DINAMICO") && this.guardia.bloquesObjetivoDinamicos.isEmpty()) {
-				if (!this.guardia.nombreBloqueObjetivo.isEmpty()) {
-					this.guardia.configurarBloquesDesdeOrden(this.guardia.nombreBloqueObjetivo);
-				}
-				if (this.guardia.bloquesObjetivoDinamicos.isEmpty()) {
-					return false;
-				}
 			}
 			this.objetivoPos = this.buscarBloqueObjetivo();
 			return this.objetivoPos != null;
@@ -1395,22 +914,27 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 
 		@Override
 		public boolean canContinueToUse() {
-			if (this.guardia.estaQuieto() || this.guardia.estaMontandoCaballo() || this.guardia.getTarget() != null) {
+			if (this.guardia.estaQuieto() || this.guardia.getTarget() != null || this.guardia.isPassenger()) {
 				return false;
+			}
+			if (!this.bloquesPilar.isEmpty()) {
+				return true;
 			}
 			if (this.guardia.getTipoTrabajo().equals("NINGUNA") || this.objetivoPos == null) {
 				return false;
 			}
-			return this.esBloqueObjetivo(this.guardia.level().getBlockState(this.objetivoPos)) && this.ticksSinAvance < 400;
+			if (this.esMenaProfunda(this.guardia.getTipoTrabajo())) {
+				return this.ticksSinAvance < 400;
+			}
+			return this.esBloqueObjetivo(this.guardia.level().getBlockState(this.objetivoPos)) && this.ticksSinAvance < 240;
 		}
 
 		@Override
 		public void start() {
 			this.ticksSinAvance = 0;
+			this.reescanearCooldown = 0;
 			String trabajo = this.guardia.getTipoTrabajo();
-			if (trabajo.equals("DINAMICO")) {
-				this.guardia.equiparHerramienta(this.guardia.elegirModoHerramientaParaBloques());
-			} else if (trabajo.equals("MADERA")) {
+			if (trabajo.equals("MADERA")) {
 				this.guardia.equiparHerramienta("MADERA");
 			} else if (trabajo.equals("TIERRA")) {
 				this.guardia.equiparHerramienta("PALA");
@@ -1419,48 +943,211 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			}
 		}
 
-		@Override
-		public void tick() {
-			if (this.objetivoPos == null) {
+		private boolean esMenaProfunda(String trabajo) {
+			return trabajo.equals("DIAMANTE")
+				|| trabajo.equals("HIERRO")
+				|| trabajo.equals("CARBON")
+				|| trabajo.equals("ORO")
+				|| trabajo.equals("OBSIDIANA");
+		}
+
+		private boolean esPeligroso(Level level, BlockPos pos) {
+			BlockState state = level.getBlockState(pos);
+			return state.getFluidState().is(Fluids.LAVA)
+				|| state.is(Blocks.LAVA)
+				|| state.is(Blocks.BEDROCK)
+				|| state.getDestroySpeed(level, pos) < 0.0F;
+		}
+
+		private boolean hayLavaAlrededor(Level level, BlockPos pos) {
+			if (this.esPeligroso(level, pos) || this.esPeligroso(level, pos.below())) {
+				return true;
+			}
+			for (Direction dir : Direction.Plane.HORIZONTAL) {
+				if (level.getBlockState(pos.relative(dir)).getFluidState().is(Fluids.LAVA)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		private void picarBloqueSeguro(Level level, BlockPos pos) {
+			BlockState state = level.getBlockState(pos);
+			if (state.isAir() || state.getDestroySpeed(level, pos) < 0.0F) {
 				return;
 			}
+			this.guardia.equiparMejorHerramientaPara(state);
+			this.guardia.swing(InteractionHand.MAIN_HAND);
+			level.destroyBlock(pos, true, this.guardia);
+		}
 
+		@Override
+		public void tick() {
 			Level level = this.guardia.level();
-			this.guardia.getLookControl().setLookAt(
-				this.objetivoPos.getX() + 0.5D,
-				this.objetivoPos.getY() + 0.5D,
-				this.objetivoPos.getZ() + 0.5D
-			);
+			String trabajo = this.guardia.getTipoTrabajo();
 
 			if (this.cooldownAccion > 0) {
 				this.cooldownAccion--;
 				return;
 			}
 
+			// Si no hay trabajo activo pero quedan piedras de un pilar, desmontar el pilar para bajar
+			if (trabajo.equals("NINGUNA") && !this.bloquesPilar.isEmpty()) {
+				this.desmontarUltimoBloquePilar(level);
+				return;
+			}
+
+			if (this.objetivoPos == null || (!this.esMenaProfunda(trabajo) && !this.esBloqueObjetivo(level.getBlockState(this.objetivoPos)))) {
+				this.objetivoPos = this.buscarBloqueObjetivo();
+			}
+
+			// Si ya terminó de talar o picar lo de arriba y tiene un pilar construido, baja quitando sus bloques
+			if (this.objetivoPos == null) {
+				if (!this.bloquesPilar.isEmpty()) {
+					this.desmontarUltimoBloquePilar(level);
+				}
+				return;
+			}
+
+			if (this.reescanearCooldown > 0) {
+				this.reescanearCooldown--;
+			} else if (this.esMenaProfunda(trabajo)) {
+				this.reescanearCooldown = 25;
+				BlockPos mejor = this.buscarBloqueObjetivo();
+				if (mejor != null) {
+					this.objetivoPos = mejor;
+				}
+			}
+
+			this.guardia.getLookControl().setLookAt(
+				this.objetivoPos.getX() + 0.5D,
+				this.objetivoPos.getY() + 0.5D,
+				this.objetivoPos.getZ() + 0.5D
+			);
+
+			BlockState estadoObjetivo = level.getBlockState(this.objetivoPos);
 			double distSq = this.guardia.distanceToSqr(
 				this.objetivoPos.getX() + 0.5D,
 				this.objetivoPos.getY() + 0.5D,
 				this.objetivoPos.getZ() + 0.5D
 			);
 
-			if (distSq <= 16.0D) {
-				BlockState estadoObj = level.getBlockState(this.objetivoPos);
-				if (!estadoObj.isAir() && !estadoObj.is(Blocks.BEDROCK) && estadoObj.getDestroySpeed(level, this.objetivoPos) >= 0.0F) {
-					this.guardia.swing(InteractionHand.MAIN_HAND);
-					level.destroyBlock(this.objetivoPos, true, this.guardia);
-					this.cooldownAccion = 8;
-					this.ticksSinAvance = 0;
-					this.objetivoPos = this.buscarBloqueObjetivo();
-					if (this.objetivoPos == null) {
-						this.guardia.getNavigation().stop();
-					}
-					return;
-				}
+			// Si alcanzó el bloque objetivo real, lo pica
+			if (this.esBloqueObjetivo(estadoObjetivo) && distSq <= 16.0D) {
+				this.picarBloqueSeguro(level, this.objetivoPos);
+				this.cooldownAccion = 10;
+				this.ticksSinAvance = 0;
+				this.objetivoPos = this.buscarBloqueObjetivo();
+				return;
 			}
 
 			this.ticksSinAvance++;
 			BlockPos pies = this.guardia.blockPosition();
-			int difY = this.objetivoPos.getY() - pies.getY();
+			int dx = this.objetivoPos.getX() - pies.getX();
+			int dy = this.objetivoPos.getY() - pies.getY();
+			int dz = this.objetivoPos.getZ() - pies.getZ();
+
+			// Si está sobre un pilar y el siguiente objetivo ya no está arriba, desmonta el pilar antes de caminar
+			if (!this.bloquesPilar.isEmpty() && dy <= 1) {
+				this.desmontarUltimoBloquePilar(level);
+				return;
+			}
+
+			// 1. Subir con pilares guardando cada bloque puesto
+			if (dy > 2 && Math.abs(dx) <= 2 && Math.abs(dz) <= 2) {
+				BlockPos arriba = pies.above(2);
+				if (!level.getBlockState(arriba).isAir()) {
+					this.picarBloqueSeguro(level, arriba);
+					this.cooldownAccion = 8;
+					return;
+				}
+				if (this.guardia.onGround() && level.getBlockState(pies).isAir()) {
+					BlockPos posPilar = pies.immutable();
+					this.guardia.setDeltaMovement(new Vec3(0.0D, 0.42D, 0.0D));
+					this.guardia.setPos(posPilar.getX() + 0.5D, posPilar.getY() + 1.05D, posPilar.getZ() + 0.5D);
+					level.setBlockAndUpdate(posPilar, Blocks.COBBLESTONE.defaultBlockState());
+					this.bloquesPilar.add(posPilar);
+					this.cooldownAccion = 10;
+					this.ticksSinAvance = 0;
+				}
+				return;
+			}
+
+			// 2. Excavar en escalera / túnel hacia abajo si el objetivo está más abajo
+			if (dy < -1) {
+				Direction dirHorizontal = this.obtenerDireccionHacia(dx, dz);
+				BlockPos frentePies = pies.relative(dirHorizontal);
+				BlockPos frenteCabeza = frentePies.above();
+				BlockPos escalonAbajo = frentePies.below();
+				BlockPos debajo = pies.below();
+
+				if (this.hayLavaAlrededor(level, debajo) || this.hayLavaAlrededor(level, escalonAbajo) || this.hayLavaAlrededor(level, frentePies)) {
+					this.guardia.tipoTrabajo = "NINGUNA";
+					Player dueno = this.guardia.getDueno();
+					if (dueno != null) {
+						dueno.displayClientMessage(Component.literal("Guardia: ¡Lava o peligro detectado! Deteniendo minería"), true);
+					}
+					return;
+				}
+
+				if (Math.abs(dx) > 1 || Math.abs(dz) > 1) {
+					if (!level.getBlockState(frenteCabeza).isAir()) {
+						this.picarBloqueSeguro(level, frenteCabeza);
+						this.cooldownAccion = 8;
+						this.ticksSinAvance = 0;
+						return;
+					}
+					if (!level.getBlockState(frentePies).isAir()) {
+						this.picarBloqueSeguro(level, frentePies);
+						this.cooldownAccion = 8;
+						this.ticksSinAvance = 0;
+						return;
+					}
+					if (!level.getBlockState(escalonAbajo).isAir()) {
+						this.picarBloqueSeguro(level, escalonAbajo);
+						this.cooldownAccion = 8;
+						this.ticksSinAvance = 0;
+						return;
+					}
+					this.guardia.getNavigation().moveTo(
+						escalonAbajo.getX() + 0.5D,
+						escalonAbajo.getY(),
+						escalonAbajo.getZ() + 0.5D,
+						1.1D
+					);
+					return;
+				}
+
+				if (!level.getBlockState(debajo).isAir()) {
+					this.picarBloqueSeguro(level, debajo);
+					this.cooldownAccion = 8;
+					this.ticksSinAvance = 0;
+					return;
+				}
+			}
+
+			// 3. Abrir túnel horizontal si hay bloques frente al guardia impidiendo llegar al mineral
+			Direction dirAvance = this.obtenerDireccionHacia(dx, dz);
+			BlockPos bloqueoCabeza = pies.relative(dirAvance).above();
+			BlockPos bloqueoPies = pies.relative(dirAvance);
+
+			if (!level.getBlockState(bloqueoCabeza).isAir() && !this.esPeligroso(level, bloqueoCabeza)) {
+				if (level.getBlockState(bloqueoCabeza).is(BlockTags.LEAVES) || this.ticksSinAvance > 15) {
+					this.picarBloqueSeguro(level, bloqueoCabeza);
+					this.cooldownAccion = 8;
+					this.ticksSinAvance = 0;
+					return;
+				}
+			}
+
+			if (!level.getBlockState(bloqueoPies).isAir() && !this.esPeligroso(level, bloqueoPies)) {
+				if (this.ticksSinAvance > 15 && dy <= 0) {
+					this.picarBloqueSeguro(level, bloqueoPies);
+					this.cooldownAccion = 8;
+					this.ticksSinAvance = 0;
+					return;
+				}
+			}
 
 			this.guardia.getNavigation().moveTo(
 				this.objetivoPos.getX() + 0.5D,
@@ -1468,111 +1155,80 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 				this.objetivoPos.getZ() + 0.5D,
 				1.1D
 			);
+		}
 
-			BlockPos frenteCabeza = pies.relative(this.guardia.getDirection()).above();
-			BlockState estadoFrente = level.getBlockState(frenteCabeza);
-			if (estadoFrente.is(BlockTags.LEAVES)) {
+		private void desmontarUltimoBloquePilar(Level level) {
+			if (this.bloquesPilar.isEmpty()) {
+				return;
+			}
+			BlockPos ultimo = this.bloquesPilar.remove(this.bloquesPilar.size() - 1);
+			if (level.getBlockState(ultimo).is(Blocks.COBBLESTONE)) {
+				this.guardia.equiparHerramienta("MINERIA");
 				this.guardia.swing(InteractionHand.MAIN_HAND);
-				level.destroyBlock(frenteCabeza, true, this.guardia);
+				level.destroyBlock(ultimo, true, this.guardia);
 				this.cooldownAccion = 6;
-				return;
 			}
+		}
 
-			if (difY > 2 && Math.abs(this.objetivoPos.getX() - pies.getX()) <= 2 && Math.abs(this.objetivoPos.getZ() - pies.getZ()) <= 2) {
-				BlockPos arriba = pies.above(2);
-				if (!level.getBlockState(arriba).isAir()) {
-					level.destroyBlock(arriba, true, this.guardia);
-				}
-				if (this.guardia.onGround() && level.getBlockState(pies).isAir()) {
-					this.guardia.setDeltaMovement(new Vec3(0.0D, 0.42D, 0.0D));
-					this.guardia.setPos(pies.getX() + 0.5D, pies.getY() + 1.05D, pies.getZ() + 0.5D);
-					level.setBlockAndUpdate(pies, Blocks.COBBLESTONE.defaultBlockState());
-					this.cooldownAccion = 10;
-					this.ticksSinAvance = 0;
-				}
-				return;
+		private Direction obtenerDireccionHacia(int dx, int dz) {
+			if (Math.abs(dx) >= Math.abs(dz)) {
+				return dx >= 0 ? Direction.EAST : Direction.WEST;
 			}
-
-			boolean esMineria = !this.guardia.getTipoTrabajo().equals("MADERA");
-			boolean cercaHorizontal = Math.abs(this.objetivoPos.getX() - pies.getX()) <= 3
-				&& Math.abs(this.objetivoPos.getZ() - pies.getZ()) <= 3;
-
-			if (esMineria && difY < -1 && (cercaHorizontal || this.guardia.getNavigation().isDone())) {
-				BlockPos debajo = pies.below();
-				BlockPos dosDebajo = pies.below(2);
-				BlockPos tresDebajo = pies.below(3);
-				BlockState estadoDebajo = level.getBlockState(debajo);
-				BlockState estadoDosDebajo = level.getBlockState(dosDebajo);
-				BlockState estadoTresDebajo = level.getBlockState(tresDebajo);
-
-				if (estadoDebajo.getFluidState().is(Fluids.LAVA)
-					|| estadoDosDebajo.getFluidState().is(Fluids.LAVA)
-					|| estadoTresDebajo.getFluidState().is(Fluids.LAVA)) {
-					this.guardia.tipoTrabajo = "NINGUNA";
-					Player dueno = this.guardia.getDueno();
-					if (dueno != null) {
-						dueno.displayClientMessage(Component.literal("Guardia: ¡Lava debajo! Deteniendo excavación"), true);
-					}
-					return;
-				}
-
-				if (estadoDebajo.is(Blocks.BEDROCK)) {
-					this.ticksSinAvance++;
-					return;
-				}
-
-				if (!estadoDebajo.isAir() && estadoDebajo.getDestroySpeed(level, debajo) >= 0.0F) {
-					this.guardia.swing(InteractionHand.MAIN_HAND);
-					level.destroyBlock(debajo, true, this.guardia);
-					this.cooldownAccion = 6;
-					this.ticksSinAvance = 0;
-					return;
-				}
-
-				BlockPos bloqueObjetivoAbajo = this.objetivoPos.above();
-				if (!bloqueObjetivoAbajo.equals(debajo)
-					&& bloqueObjetivoAbajo.getY() > level.getMinY()
-					&& !level.getBlockState(bloqueObjetivoAbajo).isAir()
-					&& !level.getBlockState(bloqueObjetivoAbajo).is(Blocks.BEDROCK)
-					&& level.getBlockState(bloqueObjetivoAbajo).getDestroySpeed(level, bloqueObjetivoAbajo) >= 0.0F
-					&& this.guardia.distanceToSqr(bloqueObjetivoAbajo.getX() + 0.5D, bloqueObjetivoAbajo.getY() + 0.5D, bloqueObjetivoAbajo.getZ() + 0.5D) <= 20.0D) {
-					this.guardia.swing(InteractionHand.MAIN_HAND);
-					level.destroyBlock(bloqueObjetivoAbajo, true, this.guardia);
-					this.cooldownAccion = 6;
-					this.ticksSinAvance = 0;
-				}
-			}
+			return dz >= 0 ? Direction.SOUTH : Direction.NORTH;
 		}
 
 		private BlockPos buscarBloqueObjetivo() {
 			BlockPos centro = this.guardia.blockPosition();
 			Level level = this.guardia.level();
+			String trabajo = this.guardia.getTipoTrabajo();
 			BlockPos masCercano = null;
-			double mejorDist = Double.MAX_VALUE;
+			double mejorScore = Double.MAX_VALUE;
 
-			for (int dx = -30; dx <= 30; dx++) {
-				for (int dy = -64; dy <= 30; dy++) {
-					for (int dz = -30; dz <= 30; dz++) {
+			boolean esProfundo = this.esMenaProfunda(trabajo);
+			int radioHorizontal = esProfundo ? 18 : 14;
+			int minDy = esProfundo ? Math.max(-130, level.getMinY() - centro.getY() + 2) : -12;
+			int maxDy = esProfundo ? 20 : 16;
+
+			for (int dx = -radioHorizontal; dx <= radioHorizontal; dx++) {
+				for (int dy = minDy; dy <= maxDy; dy++) {
+					for (int dz = -radioHorizontal; dz <= radioHorizontal; dz++) {
 						BlockPos pos = centro.offset(dx, dy, dz);
 						if (this.esBloqueObjetivo(level.getBlockState(pos))) {
-							double d = centro.distSqr(pos);
-							if (d < mejorDist) {
-								mejorDist = d;
+							double distHorizontal = dx * dx + dz * dz;
+							double distVertical = Math.abs(dy) * 1.5D;
+							double score = distHorizontal + distVertical;
+							if (score < mejorScore) {
+								mejorScore = score;
 								masCercano = pos.immutable();
 							}
 						}
 					}
 				}
 			}
+
+			if (masCercano == null && esProfundo) {
+				int yObjetivo = switch (trabajo) {
+					case "DIAMANTE" -> -54;
+					case "ORO" -> -16;
+					case "HIERRO" -> 16;
+					case "CARBON" -> 45;
+					case "OBSIDIANA" -> -50;
+					default -> -32;
+				};
+				if (centro.getY() > yObjetivo) {
+					Direction dir = this.guardia.getDirection();
+					return centro.relative(dir, 6).below(6).immutable();
+				} else {
+					Direction dir = this.guardia.getDirection();
+					return centro.relative(dir, 10).immutable();
+				}
+			}
+
 			return masCercano;
 		}
 
 		private boolean esBloqueObjetivo(BlockState state) {
-			String trabajo = this.guardia.getTipoTrabajo();
-			if (trabajo.equals("DINAMICO")) {
-				return this.guardia.bloquesObjetivoDinamicos.contains(state.getBlock());
-			}
-			return switch (trabajo) {
+			return switch (this.guardia.getTipoTrabajo()) {
 				case "DIAMANTE" -> state.is(Blocks.DIAMOND_ORE) || state.is(Blocks.DEEPSLATE_DIAMOND_ORE);
 				case "HIERRO" -> state.is(Blocks.IRON_ORE) || state.is(Blocks.DEEPSLATE_IRON_ORE);
 				case "CARBON" -> state.is(Blocks.COAL_ORE) || state.is(Blocks.DEEPSLATE_COAL_ORE);
@@ -1604,7 +1260,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 
 		@Override
 		public boolean canUse() {
-			if (this.guardia.estaQuieto() || this.guardia.estaMontandoCaballo() || this.guardia.getTarget() != null || !this.guardia.getTipoTrabajo().equals("NINGUNA")) {
+			if (this.guardia.estaQuieto() || this.guardia.getTarget() != null || !this.guardia.getTipoTrabajo().equals("NINGUNA") || this.guardia.isPassenger()) {
 				return false;
 			}
 			Player p = this.guardia.getDueno();
@@ -1620,7 +1276,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 
 		@Override
 		public boolean canContinueToUse() {
-			if (this.guardia.estaQuieto() || this.guardia.estaMontandoCaballo() || this.guardia.getTarget() != null || !this.guardia.getTipoTrabajo().equals("NINGUNA") || this.dueno == null || !this.dueno.isAlive()) {
+			if (this.guardia.estaQuieto() || this.guardia.getTarget() != null || !this.guardia.getTipoTrabajo().equals("NINGUNA") || this.guardia.isPassenger() || this.dueno == null || !this.dueno.isAlive()) {
 				return false;
 			}
 			return !this.guardia.getNavigation().isDone()
@@ -1640,103 +1296,35 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			this.guardia.getLookControl().setLookAt(this.dueno, 10.0F, this.guardia.getMaxHeadXRot());
 			if (--this.contadorRuta <= 0) {
 				this.contadorRuta = 10;
-				this.guardia.getNavigation().moveTo(this.dueno, this.velocidad);
+				double distSq = this.guardia.distanceToSqr(this.dueno);
+				if (distSq >= 256.0D) {
+					this.teletransportarAlDueno();
+				} else {
+					this.guardia.getNavigation().moveTo(this.dueno, this.velocidad);
+				}
 			}
 		}
-	}
 
-	private static class CazarEntidadGoal extends Goal {
-		private final AldeanoGuardiaEntity guardia;
-		private LivingEntity presaActual;
-		private int cooldownGolpe = 0;
-
-		public CazarEntidadGoal(AldeanoGuardiaEntity guardia) {
-			this.guardia = guardia;
-			this.setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK));
-		}
-
-		@Override
-		public boolean canUse() {
-			if (this.guardia.estaQuieto() || this.guardia.estaMontandoCaballo() || this.guardia.getTarget() != null) {
-				return false;
-			}
-			if (!this.guardia.getTipoTrabajo().equals("CAZA")) {
-				return false;
-			}
-			this.presaActual = this.buscarPresaCercana();
-			return this.presaActual != null;
-		}
-
-		@Override
-		public boolean canContinueToUse() {
-			if (this.guardia.estaQuieto() || this.guardia.estaMontandoCaballo() || this.guardia.getTarget() != null) {
-				return false;
-			}
-			if (!this.guardia.getTipoTrabajo().equals("CAZA")) {
-				return false;
-			}
-			if (this.presaActual == null || !this.presaActual.isAlive() || !this.guardia.esEntidadCazaValida(this.presaActual)) {
-				this.presaActual = this.buscarPresaCercana();
-			}
-			return this.presaActual != null;
-		}
-
-		@Override
-		public void start() {
-			this.cooldownGolpe = 0;
-			this.guardia.equiparHerramienta("COMBATE");
-		}
-
-		@Override
-		public void stop() {
-			this.presaActual = null;
-			this.cooldownGolpe = 0;
-			this.guardia.getNavigation().stop();
-		}
-
-		@Override
-		public void tick() {
-			if (this.presaActual == null || !this.presaActual.isAlive()) {
-				this.presaActual = this.buscarPresaCercana();
-				if (this.presaActual == null) {
+		private void teletransportarAlDueno() {
+			BlockPos centro = this.dueno.blockPosition();
+			Level level = this.guardia.level();
+			for (int i = 0; i < 10; i++) {
+				int dx = this.guardia.getRandom().nextInt(5) - 2;
+				int dy = this.guardia.getRandom().nextInt(3) - 1;
+				int dz = this.guardia.getRandom().nextInt(5) - 2;
+				if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1) {
+					continue;
+				}
+				BlockPos pos = centro.offset(dx, dy, dz);
+				BlockPos suelo = pos.below();
+				if (level.getBlockState(suelo).isSolid()
+					&& level.getBlockState(pos).isAir()
+					&& level.getBlockState(pos.above()).isAir()) {
+					this.guardia.teleportTo(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D);
+					this.guardia.getNavigation().stop();
 					return;
 				}
 			}
-
-			if (this.cooldownGolpe > 0) {
-				this.cooldownGolpe--;
-			}
-
-			this.guardia.getLookControl().setLookAt(this.presaActual, 30.0F, 30.0F);
-			this.guardia.getNavigation().moveTo(this.presaActual, 1.25D);
-
-			double distSq = this.guardia.distanceToSqr(this.presaActual);
-			if (distSq <= 9.0D && this.cooldownGolpe <= 0) {
-				this.guardia.swing(InteractionHand.MAIN_HAND);
-				if (this.guardia.level() instanceof ServerLevel serverLevel) {
-					this.guardia.doHurtTarget(serverLevel, this.presaActual);
-				}
-				this.cooldownGolpe = 12;
-			}
-		}
-
-		private @Nullable LivingEntity buscarPresaCercana() {
-			List<LivingEntity> candidatos = this.guardia.level().getEntitiesOfClass(
-				LivingEntity.class,
-				this.guardia.getBoundingBox().inflate(30.0D),
-				(Predicate<LivingEntity>) this.guardia::esEntidadCazaValida
-			);
-			LivingEntity mejor = null;
-			double mejorDist = Double.MAX_VALUE;
-			for (LivingEntity ent : candidatos) {
-				double d = this.guardia.distanceToSqr(ent);
-				if (d < mejorDist) {
-					mejorDist = d;
-					mejor = ent;
-				}
-			}
-			return mejor;
 		}
 	}
-
 }
