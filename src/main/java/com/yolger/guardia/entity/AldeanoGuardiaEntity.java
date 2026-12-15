@@ -7,12 +7,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
 import net.minecraft.core.particles.ItemParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.tags.BlockTags;
@@ -22,7 +23,6 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
-import java.util.function.Predicate;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -185,7 +185,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			(containerId, playerInventory, p) -> ChestMenu.threeRows(containerId, playerInventory, this.mochila),
 			titulo
 		));
-		this.playSound(SoundEvents.CHEST_OPEN, 0.8F, 1.0F);
+		this.playSound(SoundEvents.CHEST_OPEN.value(), 0.8F, 1.0F);
 	}
 
 	public void soltarMochilaA(Player player) {
@@ -208,7 +208,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		}
 		this.avisoMochilaLlena = false;
 		if (entregoAlgo) {
-			this.playSound(SoundEvents.ITEM_PICKUP, 1.0F, 0.8F);
+			this.playSound(SoundEvents.ITEM_PICKUP.value(), 1.0F, 0.8F);
 			player.displayClientMessage(Component.literal("Guardia: Aquí tienes todo lo recolectado"), true);
 		} else {
 			player.displayClientMessage(Component.literal("Guardia: Mi mochila está vacía"), true);
@@ -240,9 +240,9 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		this.montandoCaballo = true;
 		this.quieto = false;
 		this.tipoTrabajo = "NINGUNA";
-		boolean subio = this.startRiding(masCercano, true);
+		boolean subio = this.startRiding(masCercano);
 		if (subio) {
-			this.playSound(SoundEvents.HORSE_SADDLE, 1.0F, 1.0F);
+			this.playSound(SoundEvents.HORSE_SADDLE.value(), 1.0F, 1.0F);
 			sender.displayClientMessage(Component.literal("Guardia: ¡Montado en el caballo!"), true);
 		} else {
 			this.getNavigation().moveTo(masCercano, 1.2D);
@@ -262,7 +262,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			sender.displayClientMessage(Component.literal("Guardia: No estoy montado en ningún caballo"), true);
 		}
 	}
-
 
 	private static String normalizarTexto(String s) {
 		if (s == null) {
@@ -287,7 +286,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		this.bloquesObjetivoDinamicos.clear();
 		this.nombreBloqueObjetivo = consulta;
 
-		// 1. Alias frecuentes en espanol -> IDs o palabras clave en ingles de Minecraft
 		String aliasEn = switch (consulta) {
 			case "diamante", "diamantes" -> "diamond_ore";
 			case "hierro", "ierro" -> "iron_ore";
@@ -349,7 +347,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			default -> null;
 		};
 
-		// Si la consulta no coincide y termina en 's' (ej. "esmeraldas", "ladrillos", "tablones"), probar singular
 		String consultaSingular = consulta;
 		if (consulta.endsWith("es") && consulta.length() > 3) {
 			consultaSingular = consulta.substring(0, consulta.length() - 2);
@@ -396,7 +393,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			}
 		}
 
-		// Evitar que "piedra" o "arena" incluyan variantes no deseadas si hubo coincidencia exacta
 		if (consulta.equals("piedra")) {
 			this.bloquesObjetivoDinamicos.clear();
 			this.bloquesObjetivoDinamicos.add(Blocks.STONE);
@@ -447,7 +443,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		}
 		return "MINERIA";
 	}
-
 
 	private void limpiarObjetivoCaza() {
 		this.nombreEntidadObjetivo = "";
@@ -798,14 +793,12 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			return;
 		}
 
-		// Asegurar que nunca mantenga de objetivo al dueño ni a otro guardia amigo
 		LivingEntity objetivo = this.getTarget();
 		if (objetivo != null && (!objetivo.isAlive() || this.esAmigoOPropiaFamilia(objetivo))) {
 			this.setTarget(null);
 			objetivo = null;
 		}
 
-		// Reacción inmediata estilo lobo: defender al dueño si le pegan o atacar a quien el dueño golpeó
 		Player duenoActual = this.getDueno();
 		if (duenoActual != null && duenoActual.isAlive() && !duenoActual.isSpectator() && duenoActual.level() == this.level()) {
 			LivingEntity candidatoCombate = null;
@@ -842,7 +835,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 				objetivo = candidatoCombate;
 			}
 
-			// Teletransporte si está siguiendo al dueño y este se aleja más de 16 bloques (16*16 = 256)
 			if (this.cooldownTeletransporte > 0) {
 				this.cooldownTeletransporte--;
 			} else if (!this.quieto
@@ -854,7 +846,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			}
 		}
 
-		// Si pidió montar caballo pero aún no subió, acercarse al caballo libre más cercano
 		if (this.montandoCaballo && !this.isPassenger()) {
 			List<AbstractHorse> caballos = this.level().getEntitiesOfClass(
 				AbstractHorse.class,
@@ -872,14 +863,13 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			}
 			if (masCercano != null) {
 				if (mejorDist <= 9.0D) {
-					this.startRiding(masCercano, true);
+					this.startRiding(masCercano);
 				} else {
 					this.getNavigation().moveTo(masCercano, 1.2D);
 				}
 			}
 		}
 
-		// 1. Cambiar a arma/espada/arco/ballesta automáticamente si hay peligro en combate
 		if (objetivo != null && objetivo.isAlive()) {
 			ItemStack mano = this.getMainHandItem();
 			if ((mano.is(ItemTags.PICKAXES) || mano.is(ItemTags.AXES) || mano.is(ItemTags.SHOVELS)) && !this.armaGuardada.isEmpty()) {
@@ -887,7 +877,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			}
 		}
 
-		// 2. Recoger ítems del suelo automáticamente para guardarlos en su mochila
 		if (this.cooldownRecoger > 0) {
 			this.cooldownRecoger--;
 		} else {
@@ -901,10 +890,10 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 				ItemStack sobrante = this.mochila.addItem(itemEntity.getItem().copy());
 				if (sobrante.isEmpty()) {
 					itemEntity.discard();
-					this.playSound(SoundEvents.ITEM_PICKUP, 0.4F, 1.4F);
+					this.playSound(SoundEvents.ITEM_PICKUP.value(), 0.4F, 1.4F);
 				} else if (sobrante.getCount() < itemEntity.getItem().getCount()) {
 					itemEntity.setItem(sobrante);
-					this.playSound(SoundEvents.ITEM_PICKUP, 0.4F, 1.4F);
+					this.playSound(SoundEvents.ITEM_PICKUP.value(), 0.4F, 1.4F);
 				} else if (!this.avisoMochilaLlena) {
 					this.avisoMochilaLlena = true;
 					Player dueno = this.getDueno();
@@ -915,7 +904,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			}
 		}
 
-		// 3. Cubrirse con el escudo contra creepers, flechas/arqueros y cualquier mob si le baja la vida
 		if (this.getOffhandItem().getItem() instanceof ShieldItem) {
 			LivingEntity amenaza = null;
 
@@ -971,7 +959,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			}
 		}
 
-		// 4. Comer pan automáticamente si le baja la vida
 		if (this.cooldownComida > 0) {
 			this.cooldownComida--;
 		} else if (this.panesGuardados > 0 && this.getHealth() <= this.getMaxHealth() - 4.0F) {
@@ -999,7 +986,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 	public InteractionResult mobInteract(Player player, InteractionHand hand) {
 		ItemStack stack = player.getItemInHand(hand);
 
-		// Agachado (Shift + clic derecho): abrir la mochila del guardia
 		if (player.isShiftKeyDown() && hand == InteractionHand.MAIN_HAND) {
 			if (!this.level().isClientSide()) {
 				if (this.duenoUuid == null) {
@@ -1044,7 +1030,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 					int cantidad = Math.min(espacio, stack.getCount());
 					this.panesGuardados += cantidad;
 					stack.consume(cantidad, player);
-					this.playSound(SoundEvents.ITEM_PICKUP, 1.0F, 1.0F);
+					this.playSound(SoundEvents.ITEM_PICKUP.value(), 1.0F, 1.0F);
 					player.displayClientMessage(Component.literal("Panes guardados: " + this.panesGuardados + "/64"), true);
 				} else {
 					player.displayClientMessage(Component.literal("Ya tiene 64 panes"), true);
@@ -1189,10 +1175,10 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 
 		if (esBallesta) {
 			flecha.shoot(dx, dy + distancia * 0.1D, dz, 2.4F, 4.0F);
-			this.playSound(SoundEvents.CROSSBOW_SHOOT, 1.0F, 1.0F);
+			this.playSound(SoundEvents.CROSSBOW_SHOOT.value(), 1.0F, 1.0F);
 		} else {
 			flecha.shoot(dx, dy + distancia * 0.2D, dz, 1.6F, 8.0F);
-			this.playSound(SoundEvents.SKELETON_SHOOT, 1.0F, 1.0F);
+			this.playSound(SoundEvents.SKELETON_SHOOT.value(), 1.0F, 1.0F);
 		}
 		this.level().addFreshEntity(flecha);
 	}
@@ -1738,5 +1724,4 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 			return mejor;
 		}
 	}
-
 }
