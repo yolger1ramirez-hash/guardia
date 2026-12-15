@@ -11,11 +11,12 @@ import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRe
 import net.minecraft.commands.Commands;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MobCategory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,13 +25,18 @@ public class TemplateMod implements ModInitializer {
 	public static final String MOD_ID = "guardia";
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
+	public static final ResourceKey<EntityType<?>> ALDEANO_GUARDIA_KEY = ResourceKey.create(
+		Registries.ENTITY_TYPE,
+		Identifier.fromNamespaceAndPath(MOD_ID, "aldeano_guardia")
+	);
+
 	public static final EntityType<AldeanoGuardiaEntity> ALDEANO_GUARDIA = Registry.register(
 		BuiltInRegistries.ENTITY_TYPE,
-		Identifier.fromNamespaceAndPath(MOD_ID, "aldeano_guardia"),
+		ALDEANO_GUARDIA_KEY,
 		EntityType.Builder.<AldeanoGuardiaEntity>of(AldeanoGuardiaEntity::new, MobCategory.CREATURE)
 			.sized(0.6F, 1.95F)
 			.clientTrackingRange(10)
-			.build(Identifier.fromNamespaceAndPath(MOD_ID, "aldeano_guardia").toString())
+			.build(ALDEANO_GUARDIA_KEY)
 	);
 
 	@Override
