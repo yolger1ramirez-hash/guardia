@@ -99,7 +99,7 @@ public class TemplateMod implements ModInitializer {
 		var guardias = sender.level().getEntitiesOfClass(
 			AldeanoGuardiaEntity.class,
 			sender.getBoundingBox().inflate(32.0D),
-			g -> g.isAlive() && (g.getDuenoUuid() == null || sender.getUUID().equals(g.getDuenoUuid()))
+			g -> g.isAlive() && sender.getUUID().equals(g.getDuenoUuid())
 		);
 
 		if (guardias.isEmpty()) {
@@ -107,9 +107,6 @@ public class TemplateMod implements ModInitializer {
 		}
 
 		for (AldeanoGuardiaEntity guardia : guardias) {
-			if (guardia.getDuenoUuid() == null) {
-				guardia.setDueno(sender);
-			}
 			guardia.recibirOrdenChat(texto, sender);
 		}
 		sender.displayClientMessage(Component.literal("Orden enviada a tus guardias: " + texto), true);
