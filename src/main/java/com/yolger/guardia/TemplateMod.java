@@ -78,6 +78,7 @@ public class TemplateMod implements ModInitializer {
 			String texto = message.signedContent().toLowerCase().trim();
 			if (!texto.startsWith("mina ")
 				&& !texto.startsWith("tala")
+				&& !texto.startsWith("ataca ")
 				&& !texto.equals("para")
 				&& !texto.equals("sigueme")
 				&& !texto.equals("dame")
