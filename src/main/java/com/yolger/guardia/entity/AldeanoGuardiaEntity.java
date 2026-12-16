@@ -1,7 +1,6 @@
 package com.yolger.guardia.entity;
 
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
@@ -15,7 +14,6 @@ import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.InteractionHand;
@@ -58,10 +56,8 @@ import net.minecraft.world.item.ShieldItem;
 import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.item.component.ChargedProjectiles;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
-import net.minecraft.world.phys.Vec3;
 
 public class AldeanoGuardiaEntity extends PathfinderMob implements CrossbowAttackMob {
 	private static final EntityDataAccessor<Boolean> DATA_IS_CHARGING_CROSSBOW = SynchedEntityData.defineId(
@@ -463,8 +459,20 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements CrossbowAttac
 		}
 	}
 
+	private static boolean esSoloDigitos(String s) {
+		if (s == null || s.isEmpty()) {
+			return false;
+		}
+		for (int i = 0; i < s.length(); i++) {
+			if (!Character.isDigit(s.charAt(i))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	private boolean esParaEsteGuardiaYLimpiar(String textoOriginal, String[] salidaOrden) {
-		String limpio = textoOriginal.replace(",", " ").trim().replaceAll("\s+", " ");
+		String limpio = textoOriginal.replace(",", " ").trim().replaceAll("\\s+", " ");
 		String[] tokens = limpio.split(" ");
 		if (tokens.length == 0) {
 			return false;
@@ -475,10 +483,10 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements CrossbowAttac
 
 		while (indiceInicioOrden < tokens.length) {
 			String tok = tokens[indiceInicioOrden];
-			if (tok.matches("\d+")) {
+			if (esSoloDigitos(tok)) {
 				numerosMencionados.add(Integer.parseInt(tok));
 				indiceInicioOrden++;
-			} else if (tok.startsWith("#") && tok.substring(1).matches("\d+")) {
+			} else if (tok.startsWith("#") && esSoloDigitos(tok.substring(1))) {
 				numerosMencionados.add(Integer.parseInt(tok.substring(1)));
 				indiceInicioOrden++;
 			} else {
@@ -501,7 +509,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements CrossbowAttac
 			return numerosMencionados.contains(this.numeroGuardia);
 		}
 
-		// Revisar si empieza por nombre personalizado (ej: "pedro mina diamante")
 		if (this.nombrePersonalizado != null && !this.nombrePersonalizado.isEmpty()) {
 			String nomLow = this.nombrePersonalizado.toLowerCase().trim();
 			if (limpio.startsWith(nomLow + " ")) {
@@ -510,14 +517,13 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements CrossbowAttac
 			}
 		}
 
-		// Revisar si empieza por rango militar (ej: "capitan ven", "soldado 4 mina hierro")
 		String[] rangosTexto = new String[] { "capitan", "capitán", "general", "subgeneral", "soldado" };
 		for (String r : rangosTexto) {
 			if (limpio.startsWith(r + " ")) {
 				String rangoNormalizado = r.replace("á", "a").toUpperCase();
 				String resto = limpio.substring(r.length()).trim();
 				String[] restoTokens = resto.split(" ");
-				if (restoTokens.length >= 2 && restoTokens[0].matches("\d+")) {
+				if (restoTokens.length >= 2 && esSoloDigitos(restoTokens[0])) {
 					int num = Integer.parseInt(restoTokens[0]);
 					String ordenSinNum = resto.substring(restoTokens[0].length()).trim();
 					salidaOrden[0] = ordenSinNum;
@@ -528,7 +534,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements CrossbowAttac
 			}
 		}
 
-		// Sin destinatario especifico: la orden aplica a todos los guardias del dueno
 		salidaOrden[0] = limpio;
 		return true;
 	}
@@ -536,7 +541,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements CrossbowAttac
 	private int extraerCantidadDeOrden(String orden) {
 		String[] partes = orden.split(" ");
 		for (int i = 1; i < partes.length; i++) {
-			if (partes[i].matches("\d+")) {
+			if (esSoloDigitos(partes[i])) {
 				int val = Integer.parseInt(partes[i]);
 				if (val > 0) {
 					return val;
@@ -851,7 +856,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements CrossbowAttac
 			}
 		}
 
-		// Recoger items del suelo automaticamente
 		if (this.cooldownRecoger > 0) {
 			this.cooldownRecoger--;
 		} else {
@@ -882,7 +886,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements CrossbowAttac
 			}
 		}
 
-		// Escudo inteligente
 		if (this.getOffhandItem().getItem() instanceof ShieldItem) {
 			LivingEntity amenaza = null;
 
@@ -936,7 +939,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements CrossbowAttac
 			}
 		}
 
-		// Comer pan automaticamente si le baja la vida
 		if (this.cooldownComida > 0) {
 			this.cooldownComida--;
 		} else if (this.panesGuardados > 0 && this.getHealth() <= this.getMaxHealth() - 4.0F) {
@@ -965,7 +967,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements CrossbowAttac
 	public InteractionResult mobInteract(Player player, InteractionHand hand) {
 		ItemStack stack = player.getItemInHand(hand);
 
-		// Etiqueta de nombre (Name Tag)
 		if (stack.is(Items.NAME_TAG) && stack.has(DataComponents.CUSTOM_NAME)) {
 			if (!this.level().isClientSide()) {
 				if (this.duenoUuid == null) {
@@ -982,7 +983,6 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements CrossbowAttac
 			return InteractionResult.SUCCESS;
 		}
 
-		// Shift + clic derecho: abrir mochila
 		if (player.isShiftKeyDown() && hand == InteractionHand.MAIN_HAND) {
 			if (!this.level().isClientSide()) {
 				if (this.duenoUuid == null) {
