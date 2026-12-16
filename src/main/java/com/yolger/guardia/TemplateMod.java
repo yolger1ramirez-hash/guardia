@@ -1,8 +1,15 @@
 package com.yolger.guardia;
 
 import com.yolger.guardia.entity.AldeanoGuardiaEntity;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
@@ -33,6 +40,8 @@ import net.minecraft.world.item.context.UseOnContext;
 
 public class TemplateMod implements ModInitializer {
 	public static final String MOD_ID = "guardia";
+	private static final Set<UUID> JUGADORES_CON_MANUAL = new HashSet<>();
+	private static final Map<UUID, Integer> CONTADOR_GUARDIAS = new HashMap<>();
 
 	public static final ResourceKey<EntityType<?>> ALDEANO_GUARDIA_KEY = ResourceKey.create(
 		Registries.ENTITY_TYPE,
@@ -65,26 +74,32 @@ public class TemplateMod implements ModInitializer {
 					AldeanoGuardiaEntity guardia = ALDEANO_GUARDIA.create(serverLevel, null, pos, EntitySpawnReason.SPAWN_ITEM_USE, true, false);
 					if (guardia != null) {
 						if (player != null) {
+							guardia.setDueno(player);
 							var existentes = serverLevel.getEntitiesOfClass(
 								AldeanoGuardiaEntity.class,
 								player.getBoundingBox().inflate(256.0D),
-								g -> g.isAlive() && g.getDueno() != null && g.getDueno().getUUID().equals(player.getUUID())
+								g -> g.getDueno() != null && g.getDueno().getUUID().equals(player.getUUID())
 							);
-							int cantidad = existentes.size();
+							int numeroAsignado = CONTADOR_GUARDIAS.getOrDefault(player.getUUID(), existentes.size()) + 1;
+							CONTADOR_GUARDIAS.put(player.getUUID(), numeroAsignado);
+							guardia.setNumeroGuardia(numeroAsignado);
+
+							boolean hayCapitan = existentes.stream().anyMatch(g -> g.getRangoMilitar().equals("CAPITAN"));
+							boolean hayGeneral = existentes.stream().anyMatch(g -> g.getRangoMilitar().equals("GENERAL"));
+							boolean haySubgeneral = existentes.stream().anyMatch(g -> g.getRangoMilitar().equals("SUBGENERAL"));
+
 							String rangoAsignado;
-							if (cantidad == 0) {
+							if (!hayCapitan) {
 								rangoAsignado = "CAPITAN";
-							} else if (cantidad == 1) {
+							} else if (!hayGeneral) {
 								rangoAsignado = "GENERAL";
-							} else if (cantidad == 2) {
+							} else if (!haySubgeneral) {
 								rangoAsignado = "SUBGENERAL";
 							} else {
 								rangoAsignado = "SOLDADO";
 							}
 
-							guardia.setDueno(player);
 							guardia.setRangoMilitar(rangoAsignado);
-
 							if (rangoAsignado.equals("CAPITAN")) {
 								guardia.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
 								guardia.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
@@ -104,65 +119,63 @@ public class TemplateMod implements ModInitializer {
 		}
 	);
 
-	private static ItemStack crearLibroManual() {
+	public static ItemStack crearManualGuardia() {
 		ItemStack libro = new ItemStack(Items.WRITTEN_BOOK);
-		List<Filterable<Component>> paginas = List.of(
-			Filterable.passThrough(Component.literal(
-				"MANUAL DE GUARDIAS\n" +
-				"==================\n\n" +
-				"Jerarquia al invocar:\n" +
-				"1ro: Capitan (Full Hierro)\n" +
-				"2do: General\n" +
-				"3ro: Subgeneral\n" +
-				"4to+: Soldado\n\n" +
-				"Clic derecho con armas, armadura, herramientas, escudo o pan (hasta 64)."
-			)),
-			Filterable.passThrough(Component.literal(
-				"ORDENES DE CHAT (1/2)\n" +
-				"====================\n\n" +
-				"- sigueme: Te sigue\n" +
-				"- para: Se detiene\n" +
-				"- ven: Se teletransporta\n" +
-				"- formacion: Escolta\n" +
-				"- mochila: Abre mochila\n" +
-				"- dame: Suelta mochila\n" +
-				"- monta / baja: Caballo"
-			)),
-			Filterable.passThrough(Component.literal(
-				"ORDENES DE CHAT (2/2)\n" +
-				"====================\n\n" +
-				"- ataca <jugador>\n" +
-				"- caza: Caza animales\n" +
-				"- tala madera\n" +
-				"- mina diamante\n" +
-				"- mina hierro / oro\n" +
-				"- mina carbon / piedra\n" +
-				"- mina tierra / obsidiana"
-			)),
-			Filterable.passThrough(Component.literal(
-				"NIVELES Y HABILIDADES\n" +
-				"====================\n\n" +
-				"- Nv. 3: Velocidad I\n" +
-				"- Nv. 5: Regen + Fuego\n" +
-				"- Nv. 8: Resistencia I\n" +
-				"- Nv. 12: Fuerza I\n" +
-				"- Nv. 20: Golpe Sismico\n" +
-				"- Nv. 25: +5 Corazones"
-			)),
-			Filterable.passThrough(Component.literal(
-				"RANGO MAXIMO (NV. 30)\n" +
-				"====================\n\n" +
-				"- Capitan: Recibe Espada de Netherite Filo 10, Empuje 2, Aspecto Igneo 2.\n" +
-				"- Demas rangos: Su armadura se encanta con Proteccion 3 y Espinas 3."
-			)),
-			Filterable.passThrough(Component.literal(
-				"EXTRAS TACTICOS\n" +
-				"====================\n\n" +
-				"- Shift + Clic derecho: Abre mochila de 27 slots.\n" +
-				"- Cuerno de Cabra: Llama a todos tus guardias.\n" +
-				"- Etiqueta (Name Tag): Cambia su nombre."
-			))
-		);
+		List<Filterable<Component>> paginas = new ArrayList<>();
+
+		paginas.add(Filterable.passThrough(Component.literal(
+			"=== MANUAL DEL GUARDIA ===\n\n" +
+			"1. JERARQUIA MILITAR:\n" +
+			"- 1ro: Capitan 1 (sale con armadura y espada de hierro)\n" +
+			"- 2do: General 2\n" +
+			"- 3ro: Subgeneral 3\n" +
+			"- 4to+: Soldado 4+\n\n" +
+			"Si cae un superior, el siguiente asciende automaticamente."
+		)));
+
+		paginas.add(Filterable.passThrough(Component.literal(
+			"2. ORDENES DE COMBATE:\n" +
+			"- sigueme : Te sigue y defiende.\n" +
+			"- para : Vigila quieto en su sitio.\n" +
+			"- formacion : Se forman en filas y columnas quietos.\n" +
+			"- ven : Teletransporta tus guardias a tu lado (o usa Cuerno de Cabra).\n" +
+			"- ataca <jugador> : Ataca al jugador indicado."
+		)));
+
+		paginas.add(Filterable.passThrough(Component.literal(
+			"3. TRABAJO Y CANTIDADES:\n" +
+			"- mina <mineral> : diamante, hierro, oro, carbon, piedra, tierra, obsidiana.\n" +
+			"- mina 10 diamante : Mina esa cantidad exacta y avisa.\n" +
+			"- tala 20 madera : Tala troncos hasta completar.\n" +
+			"- caza : Caza animales y guarda carne/cuero."
+		)));
+
+		paginas.add(Filterable.passThrough(Component.literal(
+			"4. ORDENES POR NUMERO O NOMBRE:\n" +
+			"- Por numero: '4 mina 16 hierro' o '2 ven'\n" +
+			"- Varios juntos: '1 3 4 tala 12 madera'\n" +
+			"- Por nombre/rango: 'pedro mina diamante' o 'general ven'\n" +
+			"- Sin prefijo: obedecen todos tus guardias."
+		)));
+
+		paginas.add(Filterable.passThrough(Component.literal(
+			"5. CABALLOS Y MOCHILA:\n" +
+			"- monta / baja : Montan o bajan de caballos cercanos.\n" +
+			"- mochila (o Shift + clic derecho): Abre su inventario de 27 espacios.\n" +
+			"- dame : Te entrega todo lo recolectado.\n" +
+			"- Dales pan (hasta 64) para que se curen solos."
+		)));
+
+		paginas.add(Filterable.passThrough(Component.literal(
+			"6. NIVELES (MAX NV. 30):\n" +
+			"- Nv. 3: Velocidad I\n" +
+			"- Nv. 5: Regeneracion + Inmune al fuego\n" +
+			"- Nv. 8: Resistencia I\n" +
+			"- Nv. 12: Fuerza I\n" +
+			"- Nv. 20: Golpe Sismico\n" +
+			"- Nv. 25: +5 corazones extra\n" +
+			"- Nv. 30: Espada Legendaria (Capitan) o Armadura Proteccion III + Espinas III (Tropas)."
+		)));
 
 		libro.set(DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(
 			Filterable.passThrough("Manual del Guardia"),
@@ -174,6 +187,30 @@ public class TemplateMod implements ModInitializer {
 		return libro;
 	}
 
+	private static void entregarManualSiFalta(ServerPlayer player) {
+		if (!JUGADORES_CON_MANUAL.contains(player.getUUID())) {
+			JUGADORES_CON_MANUAL.add(player.getUUID());
+			ItemStack manual = crearManualGuardia();
+			if (!player.getInventory().add(manual)) {
+				player.drop(manual, false);
+			}
+		}
+	}
+
+	private static boolean esOrdenValida(String texto) {
+		String limpio = texto.replace(",", " ").trim().replaceAll("\\s+", " ");
+		String[] partes = limpio.split(" ");
+		for (String p : partes) {
+			if (p.equals("mina") || p.equals("tala") || p.equals("talar") || p.equals("minar")
+				|| p.equals("para") || p.equals("sigueme") || p.equals("dame") || p.equals("mochila")
+				|| p.equals("monta") || p.equals("baja") || p.equals("ataca") || p.equals("ven")
+				|| p.equals("formacion") || p.equals("caza")) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	@Override
 	public void onInitialize() {
 		FabricDefaultAttributeRegistry.register(ALDEANO_GUARDIA, AldeanoGuardiaEntity.createAttributes());
@@ -181,33 +218,29 @@ public class TemplateMod implements ModInitializer {
 			entries.accept(ALDEANO_GUARDIA_SPAWN_EGG);
 		});
 
-		// Entregar manual al entrar por primera vez al mundo/servidor
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
-			ServerPlayer player = handler.getPlayer();
-			if (!player.getTags().contains("guardia_manual_entregado")) {
-				player.addTag("guardia_manual_entregado");
-				ItemStack manual = crearLibroManual();
-				if (!player.getInventory().add(manual)) {
-					player.drop(manual, false);
-				}
-			}
+			entregarManualSiFalta(handler.getPlayer());
 		});
 
-		// Llamada instantánea con Cuerno de Cabra
+		ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+			entregarManualSiFalta(newPlayer);
+		});
+
 		UseItemCallback.EVENT.register((player, level, hand) -> {
 			ItemStack stack = player.getItemInHand(hand);
 			if (!level.isClientSide() && stack.is(Items.GOAT_HORN)) {
+				var box = player.getBoundingBox().inflate(256.0D);
 				var guardias = level.getEntitiesOfClass(
 					AldeanoGuardiaEntity.class,
-					player.getBoundingBox().inflate(256.0D),
-					g -> g.isAlive() && g.getDueno() != null && g.getDueno().getUUID().equals(player.getUUID())
+					box,
+					g -> g.getDueno() != null && g.getDueno().getUUID().equals(player.getUUID())
 				);
 				if (!guardias.isEmpty()) {
 					int indice = 0;
 					for (AldeanoGuardiaEntity guardia : guardias) {
 						guardia.acudirALlamada(player, indice++);
 					}
-					player.displayClientMessage(Component.literal("¡Has llamado a tus " + guardias.size() + " guardias!"), true);
+					player.displayClientMessage(Component.literal("¡Cuerno sonado! Llamando a tus guardias..."), true);
 				}
 			}
 			return InteractionResult.PASS;
@@ -216,28 +249,19 @@ public class TemplateMod implements ModInitializer {
 		ServerMessageEvents.CHAT_MESSAGE.register((message, sender, params) -> {
 			String texto = message.signedContent().toLowerCase().trim();
 			if (texto.equals("manual") || texto.equals("ayuda guardia")) {
-				ItemStack manual = crearLibroManual();
+				ItemStack manual = crearManualGuardia();
 				if (!sender.getInventory().add(manual)) {
 					sender.drop(manual, false);
 				}
-				sender.displayClientMessage(Component.literal("Manual del Guardia entregado en tu inventario"), true);
+				sender.displayClientMessage(Component.literal("Has recibido el Manual del Guardia"), true);
 				return;
 			}
-			if (!texto.startsWith("mina ")
-				&& !texto.startsWith("tala")
-				&& !texto.startsWith("ataca ")
-				&& !texto.equals("para")
-				&& !texto.equals("sigueme")
-				&& !texto.equals("dame")
-				&& !texto.equals("mochila")
-				&& !texto.equals("monta")
-				&& !texto.equals("baja")
-				&& !texto.equals("ven")
-				&& !texto.equals("formacion")
-				&& !texto.equals("caza")) {
+
+			if (!esOrdenValida(texto)) {
 				return;
 			}
-			var box = sender.getBoundingBox().inflate(256.0D);
+
+			var box = sender.getBoundingBox().inflate(128.0D);
 			var guardias = sender.level().getEntitiesOfClass(
 				AldeanoGuardiaEntity.class,
 				box,
