@@ -33,7 +33,6 @@ import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
 import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.RangedAttackGoal;
-import net.minecraft.world.entity.ai.goal.RangedCrossbowAttackGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;
 import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
@@ -66,7 +65,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements CrossbowAttac
 	);
 
 	private RangedAttackGoal metaArco;
-	private RangedCrossbowAttackGoal<AldeanoGuardiaEntity> metaBallesta;
+	private RangedAttackGoal metaBallesta;
 	private MeleeAttackGoal metaCuerpoACuerpo;
 
 	private UUID duenoUuid;
@@ -1157,7 +1156,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements CrossbowAttac
 			this.metaArco = new RangedAttackGoal(this, 1.0D, 20, 15.0F);
 		}
 		if (this.metaBallesta == null) {
-			this.metaBallesta = new RangedCrossbowAttackGoal<>(this, 1.0D, 15.0F);
+			this.metaBallesta = new RangedAttackGoal(this, 1.05D, 25, 16.0F);
 		}
 		if (this.metaCuerpoACuerpo == null) {
 			this.metaCuerpoACuerpo = new MeleeAttackGoal(this, 1.15D, false);
