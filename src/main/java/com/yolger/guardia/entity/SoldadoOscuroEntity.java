@@ -1,15 +1,11 @@
 package com.yolger.guardia.entity;
 
-import com.yolger.guardia.TemplateMod;
-import net.minecraft.network.chat.Component;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.DifficultyInstance;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.SpawnGroupData;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -26,20 +22,18 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ServerLevelAccessor;
+import org.jetbrains.annotations.Nullable;
 
 public class SoldadoOscuroEntity extends Monster {
 
-	public SoldadoOscuroEntity(EntityType<? extends Monster> type, Level level) {
-		super(type, level);
-		this.setCustomName(Component.literal("Soldado Oscuro"));
-		this.setCustomNameVisible(true);
-		this.xpReward = 8;
+	public SoldadoOscuroEntity(EntityType<? extends Monster> entityType, Level level) {
+		super(entityType, level);
 	}
 
 	public static AttributeSupplier.Builder createAttributes() {
 		return Monster.createMonsterAttributes()
 			.add(Attributes.MAX_HEALTH, 28.0D)
-			.add(Attributes.MOVEMENT_SPEED, 0.32D)
+			.add(Attributes.MOVEMENT_SPEED, 0.34D)
 			.add(Attributes.ATTACK_DAMAGE, 5.0D)
 			.add(Attributes.ARMOR, 4.0D)
 			.add(Attributes.FOLLOW_RANGE, 48.0D);
@@ -48,19 +42,20 @@ public class SoldadoOscuroEntity extends Monster {
 	@Override
 	protected void registerGoals() {
 		this.goalSelector.addGoal(0, new FloatGoal(this));
-		this.goalSelector.addGoal(1, new MeleeAttackGoal(this, 1.15D, true));
-		this.goalSelector.addGoal(2, new WaterAvoidingRandomStrollGoal(this, 0.9D));
-		this.goalSelector.addGoal(3, new LookAtPlayerGoal(this, Player.class, 12.0F));
-		this.goalSelector.addGoal(4, new RandomLookAroundGoal(this));
+		this.goalSelector.addGoal(2, new MeleeAttackGoal(this, 1.15D, false));
+		this.goalSelector.addGoal(7, new WaterAvoidingRandomStrollGoal(this, 0.85D));
+		this.goalSelector.addGoal(8, new LookAtPlayerGoal(this, Player.class, 16.0F));
+		this.goalSelector.addGoal(9, new RandomLookAroundGoal(this));
 
 		this.targetSelector.addGoal(1, new HurtByTargetGoal(this, CapitanOscuroEntity.class, SoldadoOscuroEntity.class).setAlertOthers());
 		this.targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(this, Player.class, true));
 		this.targetSelector.addGoal(3, new NearestAttackableTargetGoal<>(this, AldeanoGuardiaEntity.class, true));
 	}
 
+	@Nullable
 	@Override
-	public SpawnGroupData finalizeSpawn(ServerLevelAccessor level, DifficultyInstance difficulty, EntitySpawnReason reason, SpawnGroupData spawnData) {
-		SpawnGroupData data = super.finalizeSpawn(level, difficulty, reason, spawnData);
+	public SpawnGroupData finalizeSpawn(ServerLevelAccessor level, DifficultyInstance difficulty, EntitySpawnReason spawnReason, @Nullable SpawnGroupData spawnData) {
+		SpawnGroupData data = super.finalizeSpawn(level, difficulty, spawnReason, spawnData);
 		this.equiparEquipoOscuro();
 		return data;
 	}
@@ -86,10 +81,10 @@ public class SoldadoOscuroEntity extends Monster {
 	}
 
 	@Override
-	public boolean hurtServer(ServerLevel serverLevel, DamageSource source, float amount) {
-		if (source.getEntity() instanceof SoldadoOscuroEntity || source.getEntity() instanceof CapitanOscuroEntity) {
-			return false;
+	public boolean isInvulnerableTo(net.minecraft.server.level.ServerLevel level, DamageSource source) {
+		if (source.getEntity() instanceof CapitanOscuroEntity || source.getEntity() instanceof SoldadoOscuroEntity) {
+			return true;
 		}
-		return super.hurtServer(serverLevel, source, amount);
+		return super.isInvulnerableTo(level, source);
 	}
 }
