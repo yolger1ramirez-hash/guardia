@@ -220,7 +220,7 @@ public class TemplateMod implements ModInitializer {
 					for (AldeanoGuardiaEntity guardia : guardias) {
 						guardia.acudirALlamada(player, indice++);
 					}
-					player.sendSystemMessage(Component.literal("§6[Cuerno] ¡Tus guardias han acudido a tu llamada!"));
+					player.displayClientMessage(Component.literal("§6[Cuerno] ¡Tus guardias han acudido a tu llamada!"), false);
 				}
 			}
 			return InteractionResult.PASS;
