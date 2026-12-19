@@ -1,444 +1,561 @@
 package com.yolger.guardia.entity;
 
-import java.util.ArrayList;
-import java.util.EnumSet;
-import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.goal.Goal;
-import net.minecraft.world.entity.ai.goal.target.TargetGoal;
-import net.minecraft.world.entity.ai.targeting.TargetingConditions;
 import net.minecraft.world.entity.animal.Animal;
-import net.minecraft.world.entity.animal.equine.AbstractHorse;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
-public final class GuardiaMetas {
-	private GuardiaMetas() {
-	}
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.List;
+
+public class GuardiaMetas {
 
 	public static class TrabajarGoal extends Goal {
 		private final AldeanoGuardiaEntity guardia;
-		private BlockPos objetivoPos;
-		private int ticksSinAvance = 0;
-		private int cooldownAccion = 0;
-		private int dirX = 1;
-		private int dirZ = 0;
-		private boolean direccionInicializada = false;
+		private BlockPos objetivoActual;
+		private int ticksPicando = 0;
+		private int ticksSinProgreso = 0;
+		private int ticksEscaneo = 0;
 		private final List<BlockPos> bloquesPilar = new ArrayList<>();
-		private boolean bajandoPilar = false;
+		private boolean desmontandoPilar = false;
+		private final Direction direccionTunel;
 
 		public TrabajarGoal(AldeanoGuardiaEntity guardia) {
 			this.guardia = guardia;
-			this.setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK));
-		}
-
-		private void inicializarDireccionPorNumero() {
-			if (this.direccionInicializada) {
-				return;
-			}
-			this.direccionInicializada = true;
-			int idx = Math.abs(this.guardia.getNumeroGuardia() - 1) % 8;
-			switch (idx) {
-				case 0 -> { this.dirX = 1; this.dirZ = 0; }
-				case 1 -> { this.dirX = -1; this.dirZ = 0; }
-				case 2 -> { this.dirX = 0; this.dirZ = 1; }
-				case 3 -> { this.dirX = 0; this.dirZ = -1; }
-				case 4 -> { this.dirX = 1; this.dirZ = 1; }
-				case 5 -> { this.dirX = -1; this.dirZ = -1; }
-				case 6 -> { this.dirX = 1; this.dirZ = -1; }
-				default -> { this.dirX = -1; this.dirZ = 1; }
-			}
+			this.setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK));
+			Direction[] horizontales = new Direction[]{
+				Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST
+			};
+			int indice = Math.abs(guardia.getId()) % horizontales.length;
+			this.direccionTunel = horizontales[indice];
 		}
 
 		@Override
 		public boolean canUse() {
-			if (!this.bloquesPilar.isEmpty()) {
-				this.bajandoPilar = true;
-				return true;
-			}
-			if (this.guardia.estaQuieto() || this.guardia.getTarget() != null) {
+			if (this.guardia.isQuieto() || this.guardia.isEnPatrulla()) {
 				return false;
 			}
-			String trabajo = this.guardia.getTipoTrabajo();
-			if (trabajo.equals("NINGUNA") || trabajo.equals("CAZA")) {
+			String tarea = this.guardia.getTareaActual();
+			if (tarea == null || tarea.equals("NINGUNA")) {
 				return false;
 			}
-			this.inicializarDireccionPorNumero();
-			this.objetivoPos = this.buscarBloqueObjetivo();
-			return true;
+			return this.guardia.getTarget() == null || !this.guardia.getTarget().isAlive();
 		}
 
 		@Override
 		public boolean canContinueToUse() {
-			if (this.bajandoPilar && !this.bloquesPilar.isEmpty()) {
-				return true;
-			}
-			if (this.guardia.estaQuieto() || this.guardia.getTarget() != null) {
-				return false;
-			}
-			String trabajo = this.guardia.getTipoTrabajo();
-			return !trabajo.equals("NINGUNA") && !trabajo.equals("CAZA");
+			return this.canUse();
 		}
 
 		@Override
-		public void start() {
-			this.ticksSinAvance = 0;
-			this.inicializarDireccionPorNumero();
-			String trabajo = this.guardia.getTipoTrabajo();
-			if (trabajo.equals("MADERA")) {
-				this.guardia.equiparHerramienta("MADERA");
-			} else if (trabajo.equals("TIERRA")) {
-				this.guardia.equiparHerramienta("PALA");
-			} else {
-				this.guardia.equiparHerramienta("MINERIA");
-			}
+		public void stop() {
+			this.objetivoActual = null;
+			this.ticksPicando = 0;
+			this.ticksSinProgreso = 0;
+			this.guardia.getNavigation().stop();
 		}
 
 		@Override
 		public void tick() {
-			Level level = this.guardia.level();
-			if (this.cooldownAccion > 0) {
-				this.cooldownAccion--;
+			if (!(this.guardia.level() instanceof ServerLevel serverLevel)) {
 				return;
 			}
 
-			if (this.bajandoPilar || (!this.bloquesPilar.isEmpty() && this.guardia.getTipoTrabajo().equals("NINGUNA"))) {
-				if (this.desmontarPilarPaso(level)) {
+			// 1. Prioridad absoluta: desmontar pilar propio si terminó la meta o bajó
+			if (this.desmontandoPilar || !this.bloquesPilar.isEmpty()) {
+				boolean metaCumplida = this.guardia.getMetaCantidad() > 0
+					&& this.guardia.getProgresoCantidad() >= this.guardia.getMetaCantidad();
+				if (this.desmontandoPilar || metaCumplida) {
+					this.desmontandoPilar = true;
+					this.ejecutarDesmontajePilar(serverLevel);
 					return;
 				}
-				this.bajandoPilar = false;
 			}
 
-			String trabajo = this.guardia.getTipoTrabajo();
-			if (trabajo.equals("NINGUNA") || trabajo.equals("CAZA") || this.guardia.estaQuieto()) {
+			// 2. Aspiradora de drops cercanos (recoger diamantes, minerales y madera del suelo)
+			if (this.recogerItemsCercanos(serverLevel)) {
 				return;
 			}
 
-			if (this.objetivoPos == null || !this.esBloqueObjetivo(level.getBlockState(this.objetivoPos)) || this.ticksSinAvance > 140) {
-				this.objetivoPos = this.buscarBloqueObjetivo();
-				this.ticksSinAvance = 0;
+			// 3. Antorchas automáticas en oscuridad al minar
+			if (this.guardia.getTareaActual().startsWith("MINAR")) {
+				this.colocarAntorchaSiOscuro(serverLevel);
 			}
 
-			BlockPos pies = this.guardia.blockPosition();
+			// 4. Buscar bloque objetivo si no tenemos o ya no es válido
+			this.ticksEscaneo++;
+			if (this.objetivoActual == null || !this.esBloqueObjetivo(serverLevel.getBlockState(this.objetivoActual)) || this.ticksEscaneo >= 40) {
+				this.ticksEscaneo = 0;
+				this.objetivoActual = this.buscarBloqueObjetivo64(serverLevel);
+			}
 
-			if (this.objetivoPos != null) {
-				this.guardia.getLookControl().setLookAt(
-					this.objetivoPos.getX() + 0.5D,
-					this.objetivoPos.getY() + 0.5D,
-					this.objetivoPos.getZ() + 0.5D
-				);
+			// 5. Si hay un bloque objetivo encontrado en el radio de 64 bloques
+			if (this.objetivoActual != null) {
+				this.procesarHaciaObjetivo(serverLevel, this.objetivoActual);
+				return;
+			}
 
-				double distSq = this.guardia.distanceToSqr(
-					this.objetivoPos.getX() + 0.5D,
-					this.objetivoPos.getY() + 0.5D,
-					this.objetivoPos.getZ() + 0.5D
-				);
+			// 6. Si no hay menas visibles cerca, explorar cueva o excavar túnel sin quedarse quieto
+			String tarea = this.guardia.getTareaActual();
+			if (tarea.startsWith("MINAR")) {
+				this.explorarOExcavarMina(serverLevel, tarea);
+			} else if (tarea.startsWith("TALAR")) {
+				this.patrullarBuscandoArboles(serverLevel);
+			}
+		}
 
-				if (distSq <= 20.25D) {
-					BlockState estadoObj = level.getBlockState(this.objetivoPos);
-					if (this.esBloqueObjetivo(estadoObj)) {
-						this.picarBloqueConRegistro(level, this.objetivoPos, estadoObj, true);
-						this.cooldownAccion = 8;
-						this.ticksSinAvance = 0;
-						this.objetivoPos = this.buscarBloqueObjetivo();
-						if (this.objetivoPos == null && !this.bloquesPilar.isEmpty()) {
-							this.bajandoPilar = true;
-						}
-					}
-					return;
-				}
+		private void procesarHaciaObjetivo(ServerLevel level, BlockPos metaPos) {
+			double distSq = this.guardia.distanceToSqr(Vec3.atCenterOf(metaPos));
+			this.guardia.getLookControl().setLookAt(metaPos.getX() + 0.5D, metaPos.getY() + 0.5D, metaPos.getZ() + 0.5D);
 
-				this.ticksSinAvance++;
-				int difY = this.objetivoPos.getY() - pies.getY();
-				int dx = Integer.compare(this.objetivoPos.getX(), pies.getX());
-				int dz = Integer.compare(this.objetivoPos.getZ(), pies.getZ());
-
-				// Subir con pilar si el objetivo esta arriba y cerca en horizontal
-				if (difY > 2 && Math.abs(this.objetivoPos.getX() - pies.getX()) <= 2 && Math.abs(this.objetivoPos.getZ() - pies.getZ()) <= 2) {
-					BlockPos arriba = pies.above(2);
-					BlockState estArriba = level.getBlockState(arriba);
-					if (!estArriba.isAir() && estArriba.getDestroySpeed(level, arriba) >= 0.0F) {
-						this.picarBloqueConRegistro(level, arriba, estArriba, false);
-						this.cooldownAccion = 7;
+			// Si está cerca, comprobar línea de visión real (prohibido picar a través de paredes o Bedrock)
+			if (distSq <= 16.0D) {
+				BlockPos bloqueoEnMedio = this.obtenerPrimerBloqueEnLineaVision(level, metaPos);
+				if (bloqueoEnMedio != null && !bloqueoEnMedio.equals(metaPos)) {
+					BlockState estadoObstaculo = level.getBlockState(bloqueoEnMedio);
+					if (estadoObstaculo.is(Blocks.BEDROCK) || estadoObstaculo.getDestroySpeed(level, bloqueoEnMedio) < 0) {
+						// Detrás de Bedrock: descartar objetivo
+						this.objetivoActual = null;
 						return;
 					}
-					if (this.guardia.onGround() && level.getBlockState(pies).isAir()) {
-						this.guardia.setDeltaMovement(new Vec3(0.0D, 0.42D, 0.0D));
-						this.guardia.setPos(pies.getX() + 0.5D, pies.getY() + 1.05D, pies.getZ() + 0.5D);
-						level.setBlockAndUpdate(pies, Blocks.COBBLESTONE.defaultBlockState());
-						this.bloquesPilar.add(pies.immutable());
-						this.cooldownAccion = 8;
-						this.ticksSinAvance = 0;
-					}
+					// Picar primero el bloque de pared que está en medio
+					this.picarBloqueReal(level, bloqueoEnMedio, false);
 					return;
 				}
 
-				// Si hay una cueva natural abierta hacia el objetivo, caminar por ella
-				if (this.hayCuevaAbierta(level, pies, dx, dz)) {
-					this.guardia.getNavigation().moveTo(
-						this.objetivoPos.getX() + 0.5D,
-						this.objetivoPos.getY(),
-						this.objetivoPos.getZ() + 0.5D,
-						1.15D
-					);
-				}
+				// Línea de visión despejada: picar el bloque objetivo real
+				this.guardia.getNavigation().stop();
+				this.picarBloqueReal(level, metaPos, true);
+				return;
+			}
 
-				if (difY < -1) {
-					this.excavarEscaleraAbajo(level, pies, dx, dz);
-				} else {
-					this.excavarTunelHorizontal(level, pies, dx, dz);
+			// Si el árbol o mena está alto (más de 3 bloques arriba) y estamos justo debajo, hacer pilar
+			int difY = metaPos.getY() - this.guardia.blockPosition().getY();
+			double distHorizSq = Math.pow(metaPos.getX() - this.guardia.getX(), 2) + Math.pow(metaPos.getZ() - this.guardia.getZ(), 2);
+			if (difY >= 3 && difY <= 12 && distHorizSq <= 4.5D) {
+				this.subirConPilar(level);
+				return;
+			}
+
+			// Moverse hacia el objetivo evitando lava y precipicios
+			if (!this.esPasoSeguro(level, metaPos)) {
+				this.objetivoActual = null;
+				return;
+			}
+
+			this.guardia.getNavigation().moveTo(metaPos.getX() + 0.5D, metaPos.getY(), metaPos.getZ() + 0.5D, 1.15D);
+			this.ticksSinProgreso++;
+			if (this.ticksSinProgreso > 60) {
+				this.ticksSinProgreso = 0;
+				// Abrir paso si está atascado contra piedra o tierra
+				BlockPos frente = this.guardia.blockPosition().relative(this.guardia.getDirection());
+				this.despejarPaso1x2(level, frente);
+			}
+		}
+
+		private BlockPos obtenerPrimerBloqueEnLineaVision(ServerLevel level, BlockPos destino) {
+			Vec3 inicio = this.guardia.getEyePosition();
+			Vec3 fin = Vec3.atCenterOf(destino);
+			BlockHitResult hit = level.clip(new ClipContext(
+				inicio,
+				fin,
+				ClipContext.Block.COLLIDER,
+				ClipContext.Fluid.NONE,
+				this.guardia
+			));
+			if (hit.getType() == HitResult.Type.BLOCK) {
+				return hit.getBlockPos();
+			}
+			return null;
+		}
+
+		private void picarBloqueReal(ServerLevel level, BlockPos pos, boolean esObjetivoFinal) {
+			BlockState state = level.getBlockState(pos);
+			if (state.isAir() || state.is(Blocks.BEDROCK) || state.getDestroySpeed(level, pos) < 0) {
+				if (esObjetivoFinal) {
+					this.objetivoActual = null;
 				}
 				return;
 			}
 
-			// No hay bloque objetivo visible en 64 bloques: explorar cuevas o excavar hacia la capa ideal y luego tunel lateral
-			int alturaIdeal = GuardiaSistemas.alturaIdealTrabajo(trabajo);
-			if (!trabajo.equals("MADERA") && !trabajo.equals("TIERRA") && !trabajo.equals("PIEDRA") && pies.getY() > alturaIdeal + 3) {
-				if (this.explorarCuevaCercana(level, pies)) {
-					return;
-				}
-				this.excavarEscaleraAbajo(level, pies, this.dirX, this.dirZ);
-			} else {
-				if (this.explorarCuevaCercana(level, pies)) {
-					return;
-				}
-				this.excavarTunelHorizontal(level, pies, this.dirX, this.dirZ);
-			}
-		}
+			this.guardia.swing(InteractionHand.MAIN_HAND);
+			this.ticksPicando++;
+			int tiempoNecesario = this.calcularTicksPicado(state);
 
-		private boolean hayCuevaAbierta(Level level, BlockPos pies, int dx, int dz) {
-			if (dx == 0 && dz == 0) {
-				return false;
-			}
-			BlockPos frente = pies.offset(dx, 0, dz);
-			return level.getBlockState(frente).isAir() && level.getBlockState(frente.above()).isAir();
-		}
+			if (this.ticksPicando >= tiempoNecesario) {
+				this.ticksPicando = 0;
+				this.ticksSinProgreso = 0;
+				boolean eraMena = this.esMenaValiosa(state);
 
-		private boolean explorarCuevaCercana(Level level, BlockPos pies) {
-			for (Direction dir : Direction.Plane.HORIZONTAL) {
-				BlockPos paso = pies.relative(dir);
-				BlockPos paso2 = pies.relative(dir, 2);
-				if (level.getBlockState(paso).isAir() && level.getBlockState(paso.above()).isAir()
-					&& level.getBlockState(paso2).isAir() && level.getBlockState(paso2.above()).isAir()) {
-					if (!level.getBlockState(paso2.below()).isAir() && !level.getBlockState(paso2.below()).getFluidState().is(Fluids.LAVA)) {
-						this.dirX = dir.getStepX();
-						this.dirZ = dir.getStepZ();
-						this.guardia.getNavigation().moveTo(paso2.getX() + 0.5D, paso2.getY(), paso2.getZ() + 0.5D, 1.1D);
-						this.cooldownAccion = 8;
-						return true;
+				level.destroyBlock(pos, true, this.guardia);
+				this.guardia.ganarExperiencia(GuardiaSistemas.xpPorBloque(state));
+
+				if (esObjetivoFinal) {
+					this.objetivoActual = null;
+					this.guardia.registrarBloqueRecolectado(eraMena);
+					if (this.guardia.getMetaCantidad() > 0
+						&& this.guardia.getProgresoCantidad() >= this.guardia.getMetaCantidad()) {
+						this.finalizarMetaCantidad(level);
 					}
 				}
+			}
+		}
+
+		private void finalizarMetaCantidad(ServerLevel level) {
+			int total = this.guardia.getMetaCantidad();
+			this.guardia.setTareaActual("NINGUNA");
+			this.guardia.setMetaCantidad(0);
+			this.guardia.setProgresoCantidad(0);
+			if (!this.bloquesPilar.isEmpty()) {
+				this.desmontandoPilar = true;
+			}
+			Player dueno = this.guardia.obtenerDueno();
+			if (dueno instanceof ServerPlayer sp) {
+				sp.sendSystemMessage(Component.literal("§a[" + this.guardia.getNombreMostrado() + "]: ¡Meta completada (" + total + "/" + total + ")!"));
+			}
+		}
+
+		private boolean recogerItemsCercanos(ServerLevel level) {
+			AABB area = this.guardia.getBoundingBox().inflate(8.0D, 4.0D, 8.0D);
+			List<ItemEntity> items = level.getEntitiesOfClass(ItemEntity.class, area, item -> item.isAlive() && !item.getItem().isEmpty());
+			if (items.isEmpty()) {
+				return false;
+			}
+
+			ItemEntity masCercano = items.stream()
+				.min(Comparator.comparingDouble(this.guardia::distanceToSqr))
+				.orElse(null);
+
+			if (masCercano == null) {
+				return false;
+			}
+
+			double distSq = this.guardia.distanceToSqr(masCercano);
+			if (distSq <= 3.2D) {
+				ItemStack stack = masCercano.getItem();
+				ItemStack sobrante = this.guardia.guardarEnMochila(stack.copy());
+				if (sobrante.isEmpty()) {
+					masCercano.discard();
+				} else {
+					masCercano.setItem(sobrante);
+				}
+				level.playSound(null, this.guardia.blockPosition(), SoundEvents.ITEM_PICKUP, SoundSource.NEUTRAL, 0.4F, 1.2F);
+				return true;
+			}
+
+			if (this.esPasoSeguro(level, masCercano.blockPosition())) {
+				this.guardia.getNavigation().moveTo(masCercano, 1.25D);
+				return true;
 			}
 			return false;
 		}
 
-		private void excavarEscaleraAbajo(Level level, BlockPos pies, int dx, int dz) {
-			if (dx == 0 && dz == 0) {
-				dx = this.dirX;
-				dz = this.dirZ;
+		private void subirConPilar(ServerLevel level) {
+			BlockPos pies = this.guardia.blockPosition();
+			BlockPos cabeza = pies.above(2);
+			if (!level.getBlockState(cabeza).isAir() && !level.getBlockState(cabeza).is(Blocks.BEDROCK)) {
+				level.destroyBlock(cabeza, true, this.guardia);
 			}
-			BlockPos debajo = pies.below();
-			BlockPos dosDebajo = pies.below(2);
-			if (this.esPeligroso(level, debajo) || this.esPeligroso(level, dosDebajo)) {
-				this.rotarDireccion();
-				this.excavarTunelHorizontal(level, pies, this.dirX, this.dirZ);
-				return;
-			}
-
-			BlockPos frentePies = pies.offset(dx, 0, dz);
-			BlockPos frenteCabeza = frentePies.above();
-			BlockPos frenteAbajo = frentePies.below();
-
-			if (this.esPeligroso(level, frentePies) || this.esPeligroso(level, frenteCabeza) || this.esPeligroso(level, frenteAbajo)) {
-				this.rotarDireccion();
-				return;
-			}
-
-			if (this.romperSiSolido(level, frenteCabeza)) {
-				return;
-			}
-			if (this.romperSiSolido(level, frentePies)) {
-				return;
-			}
-			if (this.romperSiSolido(level, frenteAbajo)) {
-				return;
-			}
-
-			this.guardia.getNavigation().moveTo(frenteAbajo.getX() + 0.5D, frenteAbajo.getY(), frenteAbajo.getZ() + 0.5D, 1.1D);
-			this.cooldownAccion = 6;
-		}
-
-		private void excavarTunelHorizontal(Level level, BlockPos pies, int dx, int dz) {
-			if (dx == 0 && dz == 0) {
-				dx = this.dirX;
-				dz = this.dirZ;
-			}
-			BlockPos frentePies = pies.offset(dx, 0, dz);
-			BlockPos frenteCabeza = frentePies.above();
-			BlockPos sueloFrente = frentePies.below();
-
-			if (this.esPeligroso(level, frentePies) || this.esPeligroso(level, frenteCabeza) || this.esPeligroso(level, sueloFrente)) {
-				this.rotarDireccion();
-				return;
-			}
-
-			if (this.romperSiSolido(level, frenteCabeza)) {
-				return;
-			}
-			if (this.romperSiSolido(level, frentePies)) {
-				return;
-			}
-
-			if (level.getBlockState(sueloFrente).isAir()) {
-				level.setBlockAndUpdate(sueloFrente, Blocks.COBBLESTONE.defaultBlockState());
-			}
-
-			this.guardia.getNavigation().moveTo(frentePies.getX() + 0.5D, frentePies.getY(), frentePies.getZ() + 0.5D, 1.1D);
-			this.cooldownAccion = 6;
-		}
-
-		private void rotarDireccion() {
-			int viejoX = this.dirX;
-			this.dirX = -this.dirZ;
-			this.dirZ = viejoX;
-			if (this.dirX == 0 && this.dirZ == 0) {
-				this.dirX = 1;
+			this.guardia.setDeltaMovement(this.guardia.getDeltaMovement().x, 0.42D, this.guardia.getDeltaMovement().z);
+			if (level.getBlockState(pies).canBeReplaced()) {
+				level.setBlockAndUpdate(pies, Blocks.COBBLESTONE.defaultBlockState());
+				this.bloquesPilar.add(pies.immutable());
 			}
 		}
 
-		private boolean esPeligroso(Level level, BlockPos pos) {
+		private void ejecutarDesmontajePilar(ServerLevel level) {
+			if (this.bloquesPilar.isEmpty()) {
+				this.desmontandoPilar = false;
+				return;
+			}
+			BlockPos tope = this.bloquesPilar.get(this.bloquesPilar.size() - 1);
+			if (level.getBlockState(tope).is(Blocks.COBBLESTONE)) {
+				level.destroyBlock(tope, false, this.guardia);
+			}
+			this.bloquesPilar.remove(this.bloquesPilar.size() - 1);
+			if (this.bloquesPilar.isEmpty()) {
+				this.desmontandoPilar = false;
+			}
+		}
+
+		private void colocarAntorchaSiOscuro(ServerLevel level) {
+			BlockPos pies = this.guardia.blockPosition();
+			if (level.getMaxLocalRawBrightness(pies) > 2) {
+				return;
+			}
+			if (!level.getBlockState(pies).isAir() || !level.getBlockState(pies.below()).isSolidRender()) {
+				return;
+			}
+			if (this.guardia.consumirItemDeMochila(Items.TORCH, 1)) {
+				level.setBlockAndUpdate(pies, Blocks.TORCH.defaultBlockState());
+			}
+		}
+
+		private void explorarOExcavarMina(ServerLevel level, String tarea) {
+			int yObjetivo = this.obtenerCapaIdeal(tarea);
+			BlockPos pies = this.guardia.blockPosition();
+
+			// 1. Si hay una cueva natural abierta alrededor, explorarla primero
+			BlockPos pasoCueva = this.buscarGaleriaCueva(level, pies);
+			if (pasoCueva != null) {
+				this.guardia.getNavigation().moveTo(pasoCueva.getX() + 0.5D, pasoCueva.getY(), pasoCueva.getZ() + 0.5D, 1.15D);
+				return;
+			}
+
+			// 2. Si aún está muy arriba de la capa ideal, bajar en escalera segura
+			if (pies.getY() > yObjetivo + 3) {
+				BlockPos adelante = pies.relative(this.direccionTunel);
+				BlockPos abajoAdelante = adelante.below();
+				if (this.esSeguroPicar(level, adelante) && this.esSeguroPicar(level, adelante.above()) && this.esSeguroPicar(level, abajoAdelante)) {
+					this.despejarPaso1x2(level, adelante);
+					if (!level.getBlockState(abajoAdelante).isAir()) {
+						this.picarBloqueReal(level, abajoAdelante, false);
+					} else {
+						this.guardia.getNavigation().moveTo(abajoAdelante.getX() + 0.5D, abajoAdelante.getY(), abajoAdelante.getZ() + 0.5D, 1.1D);
+					}
+					return;
+				}
+			}
+
+			// 3. Abrir túnel horizontal 1x2 en su dirección asignada
+			BlockPos frente = pies.relative(this.direccionTunel);
+			if (!this.esPasoSeguro(level, frente)) {
+				// Girar 90 grados si hay lava o vacío delante
+				BlockPos lado = pies.relative(this.direccionTunel.getClockWise());
+				this.despejarPaso1x2(level, lado);
+				this.guardia.getNavigation().moveTo(lado.getX() + 0.5D, lado.getY(), lado.getZ() + 0.5D, 1.1D);
+				return;
+			}
+
+			this.despejarPaso1x2(level, frente);
+			this.guardia.getNavigation().moveTo(frente.getX() + 0.5D, frente.getY(), frente.getZ() + 0.5D, 1.15D);
+		}
+
+		private BlockPos buscarGaleriaCueva(ServerLevel level, BlockPos centro) {
+			for (Direction dir : Direction.Plane.HORIZONTAL) {
+				BlockPos check = centro.relative(dir, 3);
+				if (level.getBlockState(check).isAir()
+					&& level.getBlockState(check.above()).isAir()
+					&& level.getBlockState(check.below()).isSolidRender()
+					&& this.esPasoSeguro(level, check)) {
+					return check;
+				}
+			}
+			return null;
+		}
+
+		private void patrullarBuscandoArboles(ServerLevel level) {
+			BlockPos destino = this.guardia.blockPosition().relative(this.direccionTunel, 6);
+			if (this.esPasoSeguro(level, destino)) {
+				this.guardia.getNavigation().moveTo(destino.getX() + 0.5D, destino.getY(), destino.getZ() + 0.5D, 1.15D);
+			}
+		}
+
+		private void despejarPaso1x2(ServerLevel level, BlockPos posPies) {
+			BlockPos posCabeza = posPies.above();
+			if (!level.getBlockState(posCabeza).isAir() && this.esSeguroPicar(level, posCabeza)) {
+				this.picarBloqueReal(level, posCabeza, false);
+				return;
+			}
+			if (!level.getBlockState(posPies).isAir() && this.esSeguroPicar(level, posPies)) {
+				this.picarBloqueReal(level, posPies, false);
+			}
+		}
+
+		private boolean esSeguroPicar(ServerLevel level, BlockPos pos) {
 			BlockState state = level.getBlockState(pos);
-			if (state.getFluidState().is(Fluids.LAVA) || state.is(Blocks.LAVA) || state.is(Blocks.FIRE) || state.is(Blocks.SOUL_FIRE)) {
-				return true;
-			}
-			return state.is(Blocks.BEDROCK);
-		}
-
-		private boolean romperSiSolido(Level level, BlockPos pos) {
-			BlockState state = level.getBlockState(pos);
-			if (state.isAir() || !state.getFluidState().isEmpty()) {
+			if (state.is(Blocks.BEDROCK) || state.getDestroySpeed(level, pos) < 0) {
 				return false;
 			}
-			if (state.getDestroySpeed(level, pos) < 0.0F) {
-				this.rotarDireccion();
-				return true;
+			for (Direction dir : Direction.values()) {
+				if (level.getFluidState(pos.relative(dir)).is(FluidTags.LAVA)) {
+					return false;
+				}
 			}
-			boolean cuentaParaMeta = this.esBloqueObjetivo(state);
-			this.picarBloqueConRegistro(level, pos, state, cuentaParaMeta);
-			this.cooldownAccion = 7;
 			return true;
 		}
 
-		private void picarBloqueConRegistro(Level level, BlockPos pos, BlockState state, boolean cuentaParaMeta) {
-			String herramienta = GuardiaSistemas.herramientaParaBloque(state, this.guardia.getTipoTrabajo());
-			this.guardia.equiparHerramienta(herramienta);
-			this.guardia.swing(InteractionHand.MAIN_HAND);
-			level.destroyBlock(pos, true, this.guardia);
-			this.guardia.ganarXp(GuardiaSistemas.xpPorBloque(state));
-			if (cuentaParaMeta) {
-				this.guardia.registrarBloqueRecolectado();
+		private boolean esPasoSeguro(ServerLevel level, BlockPos pos) {
+			if (level.getFluidState(pos).is(FluidTags.LAVA) || level.getFluidState(pos.below()).is(FluidTags.LAVA)) {
+				return false;
 			}
+			// Evitar caídas de más de 4 bloques
+			int caida = 0;
+			BlockPos cursor = pos.below();
+			while (caida <= 5 && cursor.getY() > level.getMinY() && level.getBlockState(cursor).isAir()) {
+				caida++;
+				cursor = cursor.below();
+			}
+			return caida <= 4;
 		}
 
-		private boolean desmontarPilarPaso(Level level) {
-			while (!this.bloquesPilar.isEmpty()) {
-				BlockPos tope = this.bloquesPilar.get(this.bloquesPilar.size() - 1);
-				BlockState st = level.getBlockState(tope);
-				if (!st.is(Blocks.COBBLESTONE)) {
-					this.bloquesPilar.remove(this.bloquesPilar.size() - 1);
-					continue;
-				}
-				this.guardia.equiparHerramienta("MINERIA");
-				this.guardia.swing(InteractionHand.MAIN_HAND);
-				level.destroyBlock(tope, true, this.guardia);
-				this.bloquesPilar.remove(this.bloquesPilar.size() - 1);
-				this.cooldownAccion = 6;
-				return true;
-			}
-			return false;
-		}
+		private BlockPos buscarBloqueObjetivo64(ServerLevel level) {
+			BlockPos origen = this.guardia.blockPosition();
+			BlockPos mejor = null;
+			double mejorDistSq = Double.MAX_VALUE;
 
-		private BlockPos buscarBloqueObjetivo() {
-			BlockPos centro = this.guardia.blockPosition();
-			Level level = this.guardia.level();
-			String trabajo = this.guardia.getTipoTrabajo();
-			BlockPos masCercano = null;
-			double mejorPuntuacion = Double.MAX_VALUE;
-
-			int radioH = 64;
-			int minY = Math.max(level.getMinY() + 1, centro.getY() - 64);
-			int maxY = Math.min(level.getMaxY() - 1, centro.getY() + 64);
-
-			// Barrido cercano preciso (16 bloques)
+			// Fase 1: Escaneo detallado cercano (radio 16)
 			for (int dx = -16; dx <= 16; dx++) {
-				for (int dz = -16; dz <= 16; dz++) {
-					for (int y = Math.max(minY, centro.getY() - 16); y <= Math.min(maxY, centro.getY() + 16); y++) {
-						BlockPos pos = new BlockPos(centro.getX() + dx, y, centro.getZ() + dz);
+				for (int dy = -12; dy <= 16; dy++) {
+					for (int dz = -16; dz <= 16; dz++) {
+						BlockPos pos = origen.offset(dx, dy, dz);
 						if (this.esBloqueObjetivo(level.getBlockState(pos))) {
-							double score = this.calcularPuntuacion(centro, pos);
-							if (score < mejorPuntuacion) {
-								mejorPuntuacion = score;
-								masCercano = pos.immutable();
+							double d = pos.distSqr(origen);
+							if (d < mejorDistSq) {
+								mejorDistSq = d;
+								mejor = pos.immutable();
 							}
 						}
 					}
 				}
 			}
-			if (masCercano != null) {
-				return masCercano;
+			if (mejor != null) {
+				return mejor;
 			}
 
-			// Barrido amplio hasta 64 bloques en todas las direcciones (paso 2 para rendimiento en 2GB RAM / Aternos)
-			int offsetParidad = Math.abs(this.guardia.getNumeroGuardia()) % 2;
-			for (int dx = -radioH + offsetParidad; dx <= radioH; dx += 2) {
-				for (int dz = -radioH + offsetParidad; dz <= radioH; dz += 2) {
-					for (int y = minY; y <= maxY; y += 2) {
-						BlockPos pos = new BlockPos(centro.getX() + dx, y, centro.getZ() + dz);
+			// Fase 2: Escaneo lejano hasta 64 bloques en todas las direcciones (paso 2 para cero lag)
+			for (int dx = -64; dx <= 64; dx += 2) {
+				for (int dy = -64; dy <= 64; dy += 2) {
+					for (int dz = -64; dz <= 64; dz += 2) {
+						BlockPos pos = origen.offset(dx, dy, dz);
 						if (this.esBloqueObjetivo(level.getBlockState(pos))) {
-							double score = this.calcularPuntuacion(centro, pos);
-							if (score < mejorPuntuacion) {
-								mejorPuntuacion = score;
-								masCercano = pos.immutable();
+							double d = pos.distSqr(origen);
+							if (d < mejorDistSq) {
+								mejorDistSq = d;
+								mejor = pos.immutable();
 							}
 						}
 					}
 				}
 			}
-			return masCercano;
-		}
-
-		private double calcularPuntuacion(BlockPos centro, BlockPos pos) {
-			double d = centro.distSqr(pos);
-			int dx = pos.getX() - centro.getX();
-			int dz = pos.getZ() - centro.getZ();
-			// Favorece ligeramente la direccion asignada a este guardia para que no vayan todos al mismo bloque
-			if ((dx * this.dirX + dz * this.dirZ) > 0) {
-				d *= 0.85D;
-			}
-			return d;
+			return mejor;
 		}
 
 		private boolean esBloqueObjetivo(BlockState state) {
-			return switch (this.guardia.getTipoTrabajo()) {
-				case "DIAMANTE" -> state.is(Blocks.DIAMOND_ORE) || state.is(Blocks.DEEPSLATE_DIAMOND_ORE);
-				case "HIERRO" -> state.is(Blocks.IRON_ORE) || state.is(Blocks.DEEPSLATE_IRON_ORE);
-				case "CARBON" -> state.is(Blocks.COAL_ORE) || state.is(Blocks.DEEPSLATE_COAL_ORE);
-				case "ORO" -> state.is(Blocks.GOLD_ORE) || state.is(Blocks.DEEPSLATE_GOLD_ORE);
-				case "PIEDRA" -> state.is(Blocks.STONE) || state.is(Blocks.DEEPSLATE) || state.is(Blocks.COBBLESTONE);
-				case "OBSIDIANA" -> state.is(Blocks.OBSIDIAN) || state.is(Blocks.CRYING_OBSIDIAN);
-				case "TIERRA" -> state.is(BlockTags.DIRT);
-				case "MADERA" -> state.is(BlockTags.LOGS);
+			String tarea = this.guardia.getTareaActual();
+			if (tarea == null) {
+				return false;
+			}
+			return switch (tarea) {
+				case "MINAR_DIAMANTE" -> state.is(Blocks.DIAMOND_ORE) || state.is(Blocks.DEEPSLATE_DIAMOND_ORE);
+				case "MINAR_HIERRO" -> state.is(Blocks.IRON_ORE) || state.is(Blocks.DEEPSLATE_IRON_ORE);
+				case "MINAR_ORO" -> state.is(Blocks.GOLD_ORE) || state.is(Blocks.DEEPSLATE_GOLD_ORE) || state.is(Blocks.NETHER_GOLD_ORE);
+				case "MINAR_CARBON" -> state.is(Blocks.COAL_ORE) || state.is(Blocks.DEEPSLATE_COAL_ORE);
+				case "MINAR_ESMERALDA" -> state.is(Blocks.EMERALD_ORE) || state.is(Blocks.DEEPSLATE_EMERALD_ORE);
+				case "MINAR_REDSTONE" -> state.is(Blocks.REDSTONE_ORE) || state.is(Blocks.DEEPSLATE_REDSTONE_ORE);
+				case "MINAR_LAPIS" -> state.is(Blocks.LAPIS_ORE) || state.is(Blocks.DEEPSLATE_LAPIS_ORE);
+				case "MINAR_COBRE" -> state.is(Blocks.COPPER_ORE) || state.is(Blocks.DEEPSLATE_COPPER_ORE);
+				case "MINAR_CUARZO" -> state.is(Blocks.NETHER_QUARTZ_ORE);
+				case "MINAR_ANCIENT" -> state.is(Blocks.ANCIENT_DEBRIS);
+				case "MINAR_OBSIDIANA" -> state.is(Blocks.OBSIDIAN) || state.is(Blocks.CRYING_OBSIDIAN);
+				case "MINAR_PIEDRA" -> state.is(Blocks.STONE) || state.is(Blocks.COBBLESTONE) || state.is(Blocks.DEEPSLATE);
+				case "MINAR_TIERRA" -> state.is(Blocks.DIRT) || state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.SAND) || state.is(Blocks.GRAVEL);
+				case "MINAR_TODO" -> this.esMenaValiosa(state);
+				case "TALAR_MADERA" -> state.is(BlockTags.LOGS);
 				default -> false;
 			};
+		}
+
+		private boolean esMenaValiosa(BlockState state) {
+			return state.is(Blocks.DIAMOND_ORE) || state.is(Blocks.DEEPSLATE_DIAMOND_ORE)
+				|| state.is(Blocks.IRON_ORE) || state.is(Blocks.DEEPSLATE_IRON_ORE)
+				|| state.is(Blocks.GOLD_ORE) || state.is(Blocks.DEEPSLATE_GOLD_ORE)
+				|| state.is(Blocks.COAL_ORE) || state.is(Blocks.DEEPSLATE_COAL_ORE)
+				|| state.is(Blocks.EMERALD_ORE) || state.is(Blocks.DEEPSLATE_EMERALD_ORE)
+				|| state.is(Blocks.REDSTONE_ORE) || state.is(Blocks.DEEPSLATE_REDSTONE_ORE)
+				|| state.is(Blocks.LAPIS_ORE) || state.is(Blocks.DEEPSLATE_LAPIS_ORE)
+				|| state.is(Blocks.COPPER_ORE) || state.is(Blocks.DEEPSLATE_COPPER_ORE)
+				|| state.is(Blocks.NETHER_QUARTZ_ORE) || state.is(Blocks.ANCIENT_DEBRIS);
+		}
+
+		private int obtenerCapaIdeal(String tarea) {
+			return switch (tarea) {
+				case "MINAR_DIAMANTE", "MINAR_REDSTONE" -> -54;
+				case "MINAR_HIERRO", "MINAR_LAPIS" -> 16;
+				case "MINAR_ORO" -> -16;
+				case "MINAR_CARBON", "MINAR_COBRE" -> 48;
+				case "MINAR_ANCIENT" -> 15;
+				default -> -20;
+			};
+		}
+
+		private int calcularTicksPicado(BlockState state) {
+			ItemStack mano = this.guardia.getMainHandItem();
+			boolean tieneHerramienta = !mano.isEmpty();
+			if (state.is(Blocks.OBSIDIAN) || state.is(Blocks.CRYING_OBSIDIAN) || state.is(Blocks.ANCIENT_DEBRIS)) {
+				return tieneHerramienta ? 35 : 90;
+			}
+			if (state.is(BlockTags.LOGS) || state.is(Blocks.DIRT) || state.is(Blocks.SAND)) {
+				return tieneHerramienta ? 8 : 16;
+			}
+			return tieneHerramienta ? 12 : 28;
+		}
+	}
+
+	public static class PatrullarZonaGoal extends Goal {
+		private final AldeanoGuardiaEntity guardia;
+		private double angulo = 0.0D;
+		private int ticksSiguientePunto = 0;
+
+		public PatrullarZonaGoal(AldeanoGuardiaEntity guardia) {
+			this.guardia = guardia;
+			this.setFlags(EnumSet.of(Flag.MOVE));
+			this.angulo = (guardia.getId() % 8) * (Math.PI / 4.0D);
+		}
+
+		@Override
+		public boolean canUse() {
+			return this.guardia.isEnPatrulla()
+				&& !this.guardia.isQuieto()
+				&& (this.guardia.getTarget() == null || !this.guardia.getTarget().isAlive());
+		}
+
+		@Override
+		public void tick() {
+			this.ticksSiguientePunto--;
+			if (this.ticksSiguientePunto > 0 && !this.guardia.getNavigation().isDone()) {
+				return;
+			}
+			this.ticksSiguientePunto = 45;
+			this.angulo += Math.PI / 4.0D;
+
+			BlockPos centro = this.guardia.getCentroPatrulla();
+			if (centro == null) {
+				Player dueno = this.guardia.obtenerDueno();
+				centro = dueno != null ? dueno.blockPosition() : this.guardia.blockPosition();
+			}
+
+			double radio = 6.5D;
+			double destX = centro.getX() + Math.cos(this.angulo) * radio;
+			double destZ = centro.getZ() + Math.sin(this.angulo) * radio;
+			this.guardia.getNavigation().moveTo(destX, centro.getY(), destZ, 1.05D);
 		}
 	}
 
@@ -447,45 +564,49 @@ public final class GuardiaMetas {
 		private final double velocidad;
 		private final float distanciaInicio;
 		private final float distanciaParada;
-		private Player dueno;
-		private int contadorRuta;
+		private LivingEntity dueno;
+		private int ticksRecalculo = 0;
 
 		public SeguirDuenoGoal(AldeanoGuardiaEntity guardia, double velocidad, float distanciaInicio, float distanciaParada) {
 			this.guardia = guardia;
 			this.velocidad = velocidad;
 			this.distanciaInicio = distanciaInicio;
 			this.distanciaParada = distanciaParada;
-			this.setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK));
+			this.setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK));
 		}
 
 		@Override
 		public boolean canUse() {
-			if (this.guardia.estaQuieto() || this.guardia.getTarget() != null || !this.guardia.getTipoTrabajo().equals("NINGUNA")) {
+			if (this.guardia.isQuieto() || this.guardia.isEnPatrulla()) {
 				return false;
 			}
-			Player p = this.guardia.getDueno();
-			if (p == null || p.isSpectator() || !p.isAlive()) {
+			if (!this.guardia.getTareaActual().equals("NINGUNA")) {
 				return false;
 			}
-			if (this.guardia.distanceToSqr(p) < (double) (this.distanciaInicio * this.distanciaInicio)) {
+			if (this.guardia.getTarget() != null && this.guardia.getTarget().isAlive()) {
 				return false;
 			}
-			this.dueno = p;
+			LivingEntity propietario = this.guardia.obtenerDueno();
+			if (propietario == null || propietario.isSpectator()) {
+				return false;
+			}
+			if (this.guardia.distanceToSqr(propietario) < (double) (this.distanciaInicio * this.distanciaInicio)) {
+				return false;
+			}
+			this.dueno = propietario;
 			return true;
 		}
 
 		@Override
 		public boolean canContinueToUse() {
-			if (this.guardia.estaQuieto() || this.guardia.getTarget() != null || !this.guardia.getTipoTrabajo().equals("NINGUNA")
-				|| this.dueno == null || !this.dueno.isAlive()) {
+			if (this.guardia.isQuieto() || this.guardia.isEnPatrulla() || !this.guardia.getTareaActual().equals("NINGUNA")) {
 				return false;
 			}
-			return this.guardia.distanceToSqr(this.dueno) > (double) (this.distanciaParada * this.distanciaParada);
-		}
-
-		@Override
-		public void start() {
-			this.contadorRuta = 0;
+			if (this.guardia.getTarget() != null && this.guardia.getTarget().isAlive()) {
+				return false;
+			}
+			return this.dueno != null && this.dueno.isAlive()
+				&& this.guardia.distanceToSqr(this.dueno) > (double) (this.distanciaParada * this.distanciaParada);
 		}
 
 		@Override
@@ -493,130 +614,193 @@ public final class GuardiaMetas {
 			if (this.dueno == null) {
 				return;
 			}
-			this.guardia.getLookControl().setLookAt(this.dueno, 10.0F, this.guardia.getMaxHeadXRot());
-			double distSq = this.guardia.distanceToSqr(this.dueno);
-
-			if (distSq >= 256.0D) {
-				this.guardia.teletransportarCercaDe(this.dueno, this.guardia.getNumeroGuardia());
-				return;
-			}
-
-			if (--this.contadorRuta <= 0) {
-				this.contadorRuta = 10;
-				if (this.guardia.getVehicle() instanceof AbstractHorse caballo) {
-					caballo.getNavigation().moveTo(this.dueno, this.velocidad * 1.15D);
+			this.guardia.getLookControl().setLookAt(this.dueno, 15.0F, (float) this.guardia.getMaxHeadXRot());
+			this.ticksRecalculo--;
+			if (this.ticksRecalculo <= 0) {
+				this.ticksRecalculo = 8;
+				double distSq = this.guardia.distanceToSqr(this.dueno);
+				if (distSq > 400.0D && this.guardia.level() instanceof ServerLevel serverLevel) {
+					this.teletransportarCercaDeDueno(serverLevel);
 				} else {
 					this.guardia.getNavigation().moveTo(this.dueno, this.velocidad);
 				}
 			}
 		}
+
+		private void teletransportarCercaDeDueno(ServerLevel level) {
+			BlockPos base = this.dueno.blockPosition();
+			for (int intento = 0; intento < 10; intento++) {
+				int dx = level.random.nextInt(5) - 2;
+				int dz = level.random.nextInt(5) - 2;
+				if (dx == 0 && dz == 0) {
+					continue;
+				}
+				BlockPos candidato = base.offset(dx, 0, dz);
+				if (level.getBlockState(candidato).isAir()
+					&& level.getBlockState(candidato.above()).isAir()
+					&& level.getBlockState(candidato.below()).isSolidRender()) {
+					this.guardia.teleportTo(candidato.getX() + 0.5D, candidato.getY(), candidato.getZ() + 0.5D);
+					this.guardia.getNavigation().stop();
+					return;
+				}
+			}
+		}
 	}
 
-	public static class DefenderDuenoGoal extends TargetGoal {
+	public static class DefenderDuenoGoal extends Goal {
 		private final AldeanoGuardiaEntity guardia;
 		private LivingEntity atacante;
-		private int timestampAtaque;
+		private int timestampUltimoGolpe;
 
 		public DefenderDuenoGoal(AldeanoGuardiaEntity guardia) {
-			super(guardia, false);
 			this.guardia = guardia;
-			this.setFlags(EnumSet.of(Goal.Flag.TARGET));
+			this.setFlags(EnumSet.of(Flag.TARGET));
 		}
 
 		@Override
 		public boolean canUse() {
-			Player dueno = this.guardia.getDueno();
-			if (dueno == null || !dueno.isAlive()) {
+			LivingEntity dueno = this.guardia.obtenerDueno();
+			if (dueno == null) {
 				return false;
 			}
 			this.atacante = dueno.getLastHurtByMob();
-			int time = dueno.getLastHurtByMobTimestamp();
-			return time != this.timestampAtaque
+			int timestamp = dueno.getLastHurtByMobTimestamp();
+			return timestamp != this.timestampUltimoGolpe
 				&& this.atacante != null
 				&& this.atacante.isAlive()
-				&& !this.guardia.esAliado(this.atacante)
-				&& this.canAttack(this.atacante, TargetingConditions.DEFAULT);
+				&& !this.guardia.esAliado(this.atacante);
 		}
 
 		@Override
 		public void start() {
-			this.mob.setTarget(this.atacante);
-			Player dueno = this.guardia.getDueno();
+			this.guardia.setTarget(this.atacante);
+			LivingEntity dueno = this.guardia.obtenerDueno();
 			if (dueno != null) {
-				this.timestampAtaque = dueno.getLastHurtByMobTimestamp();
+				this.timestampUltimoGolpe = dueno.getLastHurtByMobTimestamp();
 			}
 			super.start();
 		}
 	}
 
-	public static class AyudarDuenoGoal extends TargetGoal {
+	public static class AyudarDuenoGoal extends Goal {
 		private final AldeanoGuardiaEntity guardia;
-		private LivingEntity victima;
-		private int timestampGolpe;
+		private LivingEntity objetivoDueno;
+		private int timestampUltimoAtaque;
 
 		public AyudarDuenoGoal(AldeanoGuardiaEntity guardia) {
-			super(guardia, false);
 			this.guardia = guardia;
-			this.setFlags(EnumSet.of(Goal.Flag.TARGET));
+			this.setFlags(EnumSet.of(Flag.TARGET));
 		}
 
 		@Override
 		public boolean canUse() {
-			Player dueno = this.guardia.getDueno();
-			if (dueno == null || !dueno.isAlive()) {
+			LivingEntity dueno = this.guardia.obtenerDueno();
+			if (dueno == null) {
 				return false;
 			}
-			this.victima = dueno.getLastHurtMob();
-			int time = dueno.getLastHurtMobTimestamp();
-			return time != this.timestampGolpe
-				&& this.victima != null
-				&& this.victima.isAlive()
-				&& !this.guardia.esAliado(this.victima)
-				&& this.canAttack(this.victima, TargetingConditions.DEFAULT);
+			this.objetivoDueno = dueno.getLastHurtMob();
+			int timestamp = dueno.getLastHurtMobTimestamp();
+			return timestamp != this.timestampUltimoAtaque
+				&& this.objetivoDueno != null
+				&& this.objetivoDueno.isAlive()
+				&& !this.guardia.esAliado(this.objetivoDueno);
 		}
 
 		@Override
 		public void start() {
-			this.mob.setTarget(this.victima);
-			Player dueno = this.guardia.getDueno();
+			this.guardia.setTarget(this.objetivoDueno);
+			LivingEntity dueno = this.guardia.obtenerDueno();
 			if (dueno != null) {
-				this.timestampGolpe = dueno.getLastHurtMobTimestamp();
+				this.timestampUltimoAtaque = dueno.getLastHurtMobTimestamp();
 			}
 			super.start();
 		}
 	}
 
-	public static class CazarAnimalesGoal extends TargetGoal {
+	public static class RelevoCompaneroGoal extends Goal {
 		private final AldeanoGuardiaEntity guardia;
-		private Animal presa;
+		private LivingEntity enemigoDeAliado;
+		private int ticksCooldown = 0;
 
-		public CazarAnimalesGoal(AldeanoGuardiaEntity guardia) {
-			super(guardia, false);
+		public RelevoCompaneroGoal(AldeanoGuardiaEntity guardia) {
 			this.guardia = guardia;
-			this.setFlags(EnumSet.of(Goal.Flag.TARGET));
+			this.setFlags(EnumSet.of(Flag.TARGET));
 		}
 
 		@Override
 		public boolean canUse() {
-			if (!this.guardia.getTipoTrabajo().equals("CAZA") || this.guardia.estaQuieto()) {
+			if (this.ticksCooldown > 0) {
+				this.ticksCooldown--;
 				return false;
 			}
-			var animales = this.guardia.level().getEntitiesOfClass(
+			this.ticksCooldown = 15;
+			if (!(this.guardia.level() instanceof ServerLevel serverLevel)) {
+				return false;
+			}
+			AABB area = this.guardia.getBoundingBox().inflate(20.0D);
+			List<AldeanoGuardiaEntity> aliados = serverLevel.getEntitiesOfClass(
+				AldeanoGuardiaEntity.class,
+				area,
+				a -> a != this.guardia && a.isAlive() && this.guardia.esAliado(a)
+			);
+			for (AldeanoGuardiaEntity aliado : aliados) {
+				LivingEntity agresor = aliado.getLastHurtByMob();
+				if (agresor != null && agresor.isAlive() && !this.guardia.esAliado(agresor)) {
+					this.enemigoDeAliado = agresor;
+					return true;
+				}
+			}
+			return false;
+		}
+
+		@Override
+		public void start() {
+			this.guardia.setTarget(this.enemigoDeAliado);
+			super.start();
+		}
+	}
+
+	public static class CazarAnimalesGoal extends Goal {
+		private final AldeanoGuardiaEntity guardia;
+		private Animal presa;
+		private int ticksBusqueda = 0;
+
+		public CazarAnimalesGoal(AldeanoGuardiaEntity guardia) {
+			this.guardia = guardia;
+			this.setFlags(EnumSet.of(Flag.TARGET));
+		}
+
+		@Override
+		public boolean canUse() {
+			if (!this.guardia.isModoCaza() || this.guardia.isQuieto()) {
+				return false;
+			}
+			if (this.ticksBusqueda > 0) {
+				this.ticksBusqueda--;
+				return false;
+			}
+			this.ticksBusqueda = 20;
+			if (!(this.guardia.level() instanceof ServerLevel serverLevel)) {
+				return false;
+			}
+			AABB area = this.guardia.getBoundingBox().inflate(64.0D, 16.0D, 64.0D);
+			List<Animal> animales = serverLevel.getEntitiesOfClass(
 				Animal.class,
-				this.guardia.getBoundingBox().inflate(24.0D),
-				a -> a.isAlive() && !a.isBaby() && !(a instanceof AbstractHorse)
+				area,
+				a -> a.isAlive() && !a.isBaby() && !a.isVehicle()
 			);
 			if (animales.isEmpty()) {
 				return false;
 			}
-			animales.sort((a, b) -> Double.compare(this.guardia.distanceToSqr(a), this.guardia.distanceToSqr(b)));
-			this.presa = animales.get(0);
-			return true;
+			this.presa = animales.stream()
+				.min(Comparator.comparingDouble(this.guardia::distanceToSqr))
+				.orElse(null);
+			return this.presa != null;
 		}
 
 		@Override
 		public void start() {
-			this.mob.setTarget(this.presa);
+			this.guardia.setTarget(this.presa);
 			super.start();
 		}
 	}
