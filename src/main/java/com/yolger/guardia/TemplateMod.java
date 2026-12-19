@@ -1,453 +1,909 @@
-package com.yolger.guardia;
+package com.yolger.guardia.entity;
 
-import com.yolger.guardia.entity.AldeanoGuardiaEntity;
-import com.yolger.guardia.entity.CapitanOscuroEntity;
-import com.yolger.guardia.entity.SoldadoOscuroEntity;
-import net.fabricmc.api.ModInitializer;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.event.player.UseItemCallback;
-import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
-import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
-import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
+import com.yolger.guardia.TemplateMod;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.network.Filterable;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.DifficultyInstance;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.MobCategory;
-import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
-import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.SpawnGroupData;
+import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.goal.FloatGoal;
+import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
+import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
+import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
+import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
+import net.minecraft.world.entity.ai.goal.RangedAttackGoal;
+import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;
+import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
+import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
+import net.minecraft.world.entity.animal.Animal;
+import net.minecraft.world.entity.animal.equine.AbstractHorse;
+import net.minecraft.world.entity.monster.Creeper;
+import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.monster.RangedAttackMob;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.entity.projectile.arrow.Arrow;
+import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.item.AxeItem;
+import net.minecraft.world.item.BowItem;
+import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.SpawnEggItem;
-import net.minecraft.world.item.component.WrittenBookContent;
+import net.minecraft.world.item.PickaxeItem;
+import net.minecraft.world.item.SwordItem;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.ServerLevelAccessor;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
-import java.text.Normalizer;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
-import java.util.Random;
-import java.util.Set;
+import java.util.Optional;
+import java.util.UUID;
 
-public class TemplateMod implements ModInitializer {
-	public static final String MOD_ID = "guardia";
+public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackMob {
 
-	public static final ResourceKey<EntityType<?>> GUARDIA_KEY = ResourceKey.create(
-		Registries.ENTITY_TYPE,
-		Identifier.fromNamespaceAndPath(MOD_ID, "aldeano_guardia")
-	);
+	private static final EntityDataAccessor<Integer> NIVEL = SynchedEntityData.defineId(AldeanoGuardiaEntity.class, EntityDataSerializers.INT);
+	private static final EntityDataAccessor<Integer> RANGO = SynchedEntityData.defineId(AldeanoGuardiaEntity.class, EntityDataSerializers.INT);
+	private static final EntityDataAccessor<Integer> NUMERO_GUARDIA = SynchedEntityData.defineId(AldeanoGuardiaEntity.class, EntityDataSerializers.INT);
+	private static final EntityDataAccessor<String> NOMBRE_PROPIO = SynchedEntityData.defineId(AldeanoGuardiaEntity.class, EntityDataSerializers.STRING);
 
-	public static final ResourceKey<EntityType<?>> CAPITAN_OSCURO_KEY = ResourceKey.create(
-		Registries.ENTITY_TYPE,
-		Identifier.fromNamespaceAndPath(MOD_ID, "capitan_oscuro")
-	);
+	private final SimpleContainer mochila = new SimpleContainer(27);
+	private UUID ownerUUID;
+	private String ownerName = "";
+	private int experiencia = 0;
 
-	public static final ResourceKey<EntityType<?>> SOLDADO_OSCURO_KEY = ResourceKey.create(
-		Registries.ENTITY_TYPE,
-		Identifier.fromNamespaceAndPath(MOD_ID, "soldado_oscuro")
-	);
+	private boolean quieto = false;
+	private boolean enPatrulla = false;
+	private boolean cazandoAnimales = false;
+	private String modoTrabajo = null;
+	private int metaCantidadTrabajo = 0;
+	private int progresoCantidadTrabajo = 0;
+	private String objetivoJugadorNombre = null;
 
-	public static final EntityType<AldeanoGuardiaEntity> ALDEANO_GUARDIA = Registry.register(
-		BuiltInRegistries.ENTITY_TYPE,
-		GUARDIA_KEY,
-		EntityType.Builder.of(AldeanoGuardiaEntity::new, MobCategory.CREATURE)
-			.sized(0.6F, 1.95F)
-			.build(GUARDIA_KEY)
-	);
+	private int monstruosAbatidos = 0;
+	private int bloquesMinadosTotal = 0;
+	private int cooldownCuracion = 0;
+	private int cooldownSaltoCritico = 0;
+	private int cooldownAvisoHambre = 0;
 
-	public static final EntityType<CapitanOscuroEntity> CAPITAN_OSCURO = Registry.register(
-		BuiltInRegistries.ENTITY_TYPE,
-		CAPITAN_OSCURO_KEY,
-		EntityType.Builder.of(CapitanOscuroEntity::new, MobCategory.MONSTER)
-			.sized(0.65F, 2.05F)
-			.build(CAPITAN_OSCURO_KEY)
-	);
+	private MeleeAttackGoal metaCuerpoACuerpo;
+	private RangedAttackGoal metaDistancia;
+	private boolean usandoDistancia = false;
 
-	public static final EntityType<SoldadoOscuroEntity> SOLDADO_OSCURO = Registry.register(
-		BuiltInRegistries.ENTITY_TYPE,
-		SOLDADO_OSCURO_KEY,
-		EntityType.Builder.of(SoldadoOscuroEntity::new, MobCategory.MONSTER)
-			.sized(0.6F, 1.95F)
-			.build(SOLDADO_OSCURO_KEY)
-	);
+	public AldeanoGuardiaEntity(EntityType<? extends PathfinderMob> type, Level level) {
+		super(type, level);
+		this.setCanPickUpLoot(true);
+		if (this.getNavigation() instanceof GroundPathNavigation nav) {
+			nav.setCanOpenDoors(true);
+		}
+	}
 
-	public static final ResourceKey<Item> GUARDIA_EGG_KEY = ResourceKey.create(
-		Registries.ITEM,
-		Identifier.fromNamespaceAndPath(MOD_ID, "aldeano_guardia_spawn_egg")
-	);
-
-	public static final ResourceKey<Item> CAPITAN_OSCURO_EGG_KEY = ResourceKey.create(
-		Registries.ITEM,
-		Identifier.fromNamespaceAndPath(MOD_ID, "capitan_oscuro_spawn_egg")
-	);
-
-	public static final ResourceKey<Item> SOLDADO_OSCURO_EGG_KEY = ResourceKey.create(
-		Registries.ITEM,
-		Identifier.fromNamespaceAndPath(MOD_ID, "soldado_oscuro_spawn_egg")
-	);
-
-	public static final Item ALDEANO_GUARDIA_SPAWN_EGG = Registry.register(
-		BuiltInRegistries.ITEM,
-		GUARDIA_EGG_KEY,
-		new SpawnEggItem(new Item.Properties().setId(GUARDIA_EGG_KEY).spawnEgg(ALDEANO_GUARDIA))
-	);
-
-	public static final Item CAPITAN_OSCURO_SPAWN_EGG = Registry.register(
-		BuiltInRegistries.ITEM,
-		CAPITAN_OSCURO_EGG_KEY,
-		new SpawnEggItem(new Item.Properties().setId(CAPITAN_OSCURO_EGG_KEY).spawnEgg(CAPITAN_OSCURO))
-	);
-
-	public static final Item SOLDADO_OSCURO_SPAWN_EGG = Registry.register(
-		BuiltInRegistries.ITEM,
-		SOLDADO_OSCURO_EGG_KEY,
-		new SpawnEggItem(new Item.Properties().setId(SOLDADO_OSCURO_EGG_KEY).spawnEgg(SOLDADO_OSCURO))
-	);
-
-	private static final List<String> BANCO_NOMBRES = Arrays.asList(
-		"Mateo", "Lucas", "Diego", "Valeria", "Elena", "Carlos", "Sofía", "Gael", "Héctor", "Bruno",
-		"Hugo", "Álvaro", "Dante", "León", "Marco", "Iván", "Sebastián", "Nicolás", "Adrián", "Gabriel",
-		"Camila", "Lucía", "Martina", "Sara", "Daniel", "Alejandro", "Pablo", "Rodrigo", "Martín", "Tomás",
-		"Samuel", "Benjamín", "Julián", "Emilio", "Joaquín", "Rafael", "Andrés", "Fernando", "Ricardo", "Jorge",
-		"Isabella", "Victoria", "Renata", "Natalia", "Paula", "Clara", "César", "Esteban", "Fabián", "simón"
-	);
-
-	private static final List<String> APELLIDOS_EXTRA = Arrays.asList(
-		"Vargas", "Reyes", "Silva", "Mendoza", "Castillo", "Morales", "Ortega", "Cruz", "Rojas", "Navarro"
-	);
-
-	private static final Random RANDOM = new Random();
-	private int contadorTicksRitual = 0;
+	public static AttributeSupplier.Builder createAttributes() {
+		return PathfinderMob.createMobAttributes()
+			.add(Attributes.MAX_HEALTH, 30.0D)
+			.add(Attributes.MOVEMENT_SPEED, 0.34D)
+			.add(Attributes.ATTACK_DAMAGE, 4.0D)
+			.add(Attributes.FOLLOW_RANGE, 48.0D)
+			.add(Attributes.ARMOR, 2.0D)
+			.add(Attributes.KNOCKBACK_RESISTANCE, 0.25D);
+	}
 
 	@Override
-	public void onInitialize() {
-		FabricDefaultAttributeRegistry.register(ALDEANO_GUARDIA, AldeanoGuardiaEntity.createAttributes());
-		FabricDefaultAttributeRegistry.register(CAPITAN_OSCURO, CapitanOscuroEntity.createAttributes());
-		FabricDefaultAttributeRegistry.register(SOLDADO_OSCURO, SoldadoOscuroEntity.createAttributes());
-
-		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.SPAWN_EGGS).register(entries -> {
-			entries.accept(ALDEANO_GUARDIA_SPAWN_EGG);
-			entries.accept(CAPITAN_OSCURO_SPAWN_EGG);
-			entries.accept(SOLDADO_OSCURO_SPAWN_EGG);
-		});
-
-		ServerTickEvents.END_SERVER_TICK.register(server -> {
-			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-				if (player.level() instanceof ServerLevel serverLevel) {
-					List<AldeanoGuardiaEntity> guardiasSinAsignar = serverLevel.getEntitiesOfClass(
-						AldeanoGuardiaEntity.class,
-						player.getBoundingBox().inflate(10.0D),
-						g -> g.getOwnerUUID() == null && g.tickCount <= 10
-					);
-
-					if (!guardiasSinAsignar.isEmpty()) {
-						List<AldeanoGuardiaEntity> existentes = obtenerTodosLosGuardiasDelDueno(serverLevel, player.getUUID());
-
-						boolean tieneCapitan = false;
-						boolean tieneGeneral = false;
-						boolean tieneSubgeneral = false;
-						Set<String> nombresUsados = new HashSet<>();
-
-						for (AldeanoGuardiaEntity existente : existentes) {
-							String r = existente.getRangoMilitar();
-							if ("CAPITAN".equals(r)) tieneCapitan = true;
-							else if ("GENERAL".equals(r)) tieneGeneral = true;
-							else if ("SUBGENERAL".equals(r)) tieneSubgeneral = true;
-
-							String nom = existente.getNombrePropio();
-							if (nom != null && !nom.isEmpty()) {
-								nombresUsados.add(normalizarTexto(nom));
-							}
-						}
-
-						for (AldeanoGuardiaEntity guardia : guardiasSinAsignar) {
-							guardia.setOwnerUUID(player.getUUID());
-							String nombreUnico = generarNombreUnico(nombresUsados);
-							guardia.setNombrePropio(nombreUnico);
-							nombresUsados.add(normalizarTexto(nombreUnico));
-
-							if (!tieneCapitan) {
-								guardia.setRangoMilitar("CAPITAN");
-								equiparCapitanInicial(guardia);
-								tieneCapitan = true;
-							} else if (!tieneGeneral) {
-								guardia.setRangoMilitar("GENERAL");
-								tieneGeneral = true;
-							} else if (!tieneSubgeneral) {
-								guardia.setRangoMilitar("SUBGENERAL");
-								tieneSubgeneral = true;
-							} else {
-								guardia.setRangoMilitar("SOLDADO");
-							}
-
-							guardia.actualizarNombreVisual();
-						}
-					}
-				}
-
-				if (!player.getTags().contains("guardia_manual_entregado")) {
-					entregarManualGuardia(player);
-					player.addTag("guardia_manual_entregado");
-				}
-			}
-
-			contadorTicksRitual++;
-			if (contadorTicksRitual >= 10) {
-				contadorTicksRitual = 0;
-				ServerLevel endLevel = server.getLevel(Level.END);
-				if (endLevel != null && !endLevel.players().isEmpty()) {
-					verificarRitualVacioEnd(endLevel);
-				}
-			}
-		});
-
-		ServerMessageEvents.CHAT_MESSAGE.register((message, sender, params) -> {
-			String textoOriginal = message.signedContent().trim();
-			String textoNorm = normalizarTexto(textoOriginal);
-
-			if (textoNorm.equals("manual") || textoNorm.equals("libro guardia") || textoNorm.equals("ayuda guardia")) {
-				entregarManualGuardia(sender);
-				return;
-			}
-
-			if (sender.level() instanceof ServerLevel serverLevel) {
-				List<AldeanoGuardiaEntity> misGuardias = obtenerTodosLosGuardiasDelDueno(serverLevel, sender.getUUID());
-				if (misGuardias.isEmpty()) return;
-
-				if (esMensajeParaEscuadron(textoNorm, misGuardias)) {
-					for (AldeanoGuardiaEntity guardia : misGuardias) {
-						guardia.procesarMensajeJugador(sender, textoOriginal, textoNorm);
-					}
-				}
-			}
-		});
-
-		UseItemCallback.EVENT.register((player, world, hand) -> {
-			ItemStack stack = player.getItemInHand(hand);
-			if (stack.is(Items.GOAT_HORN)) {
-				if (!world.isClientSide() && world instanceof ServerLevel serverLevel) {
-					List<AldeanoGuardiaEntity> guardias = obtenerTodosLosGuardiasDelDueno(serverLevel, player.getUUID());
-					int llamados = 0;
-					for (AldeanoGuardiaEntity guardia : guardias) {
-						guardia.acudirALlamadaCuerno(player);
-						llamados++;
-					}
-					if (llamados > 0) {
-						player.displayClientMessage(Component.literal("§6[Cuerno] ¡" + llamados + " guardias han acudido a tu llamada!"), false);
-					}
-				}
-				return InteractionResult.PASS;
-			}
-			return InteractionResult.PASS;
-		});
+	protected void defineSynchedData(SynchedEntityData.Builder builder) {
+		super.defineSynchedData(builder);
+		builder.define(NIVEL, 1);
+		builder.define(RANGO, 0);
+		builder.define(NUMERO_GUARDIA, 1);
+		builder.define(NOMBRE_PROPIO, "Guardia");
 	}
 
-	private static String generarNombreUnico(Set<String> nombresUsados) {
-		List<String> barajados = new ArrayList<>(BANCO_NOMBRES);
-		Collections.shuffle(barajados, RANDOM);
+	@Override
+	protected void registerGoals() {
+		this.metaCuerpoACuerpo = new MeleeAttackGoal(this, 1.22D, true);
+		this.metaDistancia = new RangedAttackGoal(this, 1.05D, 22, 18.0F);
 
-		for (String candidato : barajados) {
-			String limpio = candidato.substring(0, 1).toUpperCase(Locale.ROOT) + candidato.substring(1);
-			if (!nombresUsados.contains(normalizarTexto(limpio))) {
-				return limpio;
-			}
+		this.goalSelector.addGoal(0, new FloatGoal(this));
+		this.goalSelector.addGoal(1, new OpenDoorGoal(this, true));
+		this.goalSelector.addGoal(2, this.metaCuerpoACuerpo);
+		this.goalSelector.addGoal(3, new GuardiaMetas.RelevoCompaneroGoal(this));
+		this.goalSelector.addGoal(4, new GuardiaMetas.TrabajarGoal(this));
+		this.goalSelector.addGoal(5, new GuardiaMetas.CazarAnimalesGoal(this));
+		this.goalSelector.addGoal(6, new GuardiaMetas.PatrullarZonaGoal(this));
+		this.goalSelector.addGoal(7, new GuardiaMetas.SeguirDuenoGoal(this));
+		this.goalSelector.addGoal(8, new LookAtPlayerGoal(this, Player.class, 8.0F));
+		this.goalSelector.addGoal(9, new RandomLookAroundGoal(this));
+
+		this.targetSelector.addGoal(1, new HurtByTargetGoal(this, AldeanoGuardiaEntity.class).setAlertOthers());
+		this.targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(this, Player.class, 10, true, false,
+			(target, level) -> target instanceof Player p && this.objetivoJugadorNombre != null
+				&& p.getGameProfile().name().equalsIgnoreCase(this.objetivoJugadorNombre)));
+		this.targetSelector.addGoal(3, new NearestAttackableTargetGoal<>(this, Monster.class, 10, true, false,
+			(target, level) -> !(target instanceof Creeper) || this.getHealth() > 14.0F));
+		this.targetSelector.addGoal(4, new NearestAttackableTargetGoal<>(this, Animal.class, 10, true, false,
+			(target, level) -> this.cazandoAnimales && !(target instanceof AbstractHorse)));
+	}
+
+	@Override
+	public SpawnGroupData finalizeSpawn(ServerLevelAccessor level, DifficultyInstance difficulty, EntitySpawnReason reason, @Nullable SpawnGroupData spawnData) {
+		SpawnGroupData data = super.finalizeSpawn(level, difficulty, reason, spawnData);
+		if (this.getMainHandItem().isEmpty()) {
+			this.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
 		}
+		this.actualizarNombreVisible();
+		return data;
+	}
 
-		for (String nombre : barajados) {
-			for (String apellido : APELLIDOS_EXTRA) {
-				String compuesto = nombre.substring(0, 1).toUpperCase(Locale.ROOT) + nombre.substring(1) + " " + apellido;
-				if (!nombresUsados.contains(normalizarTexto(compuesto))) {
-					return compuesto;
+	public void asignarDueno(Player player) {
+		this.ownerUUID = player.getUUID();
+		this.ownerName = player.getGameProfile().name();
+		this.actualizarNombreVisible();
+	}
+
+	@Nullable
+	public Player obtenerDueno() {
+		if (this.ownerUUID == null || !(this.level() instanceof ServerLevel sl)) return null;
+		return sl.getPlayerByUUID(this.ownerUUID);
+	}
+
+	@Nullable
+	public UUID getOwnerUUID() {
+		return this.ownerUUID;
+	}
+
+	public int getNivel() {
+		return this.entityData.get(NIVEL);
+	}
+
+	public void setNivel(int nivel) {
+		int clamped = Math.max(1, Math.min(30, nivel));
+		this.entityData.set(NIVEL, clamped);
+		GuardiaSistemas.aplicarAtributosPorNivel(this);
+		this.actualizarNombreVisible();
+	}
+
+	public int getRango() {
+		return this.entityData.get(RANGO);
+	}
+
+	public void setRango(int rango) {
+		this.entityData.set(RANGO, Math.max(0, Math.min(3, rango)));
+		GuardiaSistemas.aplicarAtributosPorNivel(this);
+		this.actualizarNombreVisible();
+	}
+
+	public int getNumeroGuardia() {
+		return this.entityData.get(NUMERO_GUARDIA);
+	}
+
+	public void setNumeroGuardia(int num) {
+		this.entityData.set(NUMERO_GUARDIA, Math.max(1, num));
+		this.actualizarNombreVisible();
+	}
+
+	public String getNombrePropio() {
+		String n = this.entityData.get(NOMBRE_PROPIO);
+		return (n == null || n.isEmpty()) ? "Guardia" : n;
+	}
+
+	public void setNombrePropio(String nombre) {
+		if (nombre != null && !nombre.trim().isEmpty()) {
+			this.entityData.set(NOMBRE_PROPIO, nombre.trim());
+			this.actualizarNombreVisible();
+		}
+	}
+
+	public SimpleContainer getMochila() {
+		return this.mochila;
+	}
+
+	public boolean estaQuieto() {
+		return this.quieto;
+	}
+
+	public boolean estaEnPatrulla() {
+		return this.enPatrulla;
+	}
+
+	@Nullable
+	public String getModoTrabajo() {
+		return this.modoTrabajo;
+	}
+
+	public int getMetaCantidadTrabajo() {
+		return this.metaCantidadTrabajo;
+	}
+
+	public int getProgresoCantidadTrabajo() {
+		return this.progresoCantidadTrabajo;
+	}
+
+	public void registrarBloqueTrabajado() {
+		this.bloquesMinadosTotal++;
+		if (this.metaCantidadTrabajo > 0) {
+			this.progresoCantidadTrabajo++;
+			if (this.progresoCantidadTrabajo >= this.metaCantidadTrabajo) {
+				String tarea = this.modoTrabajo != null ? this.modoTrabajo : "trabajo";
+				int meta = this.metaCantidadTrabajo;
+				this.modoTrabajo = null;
+				this.metaCantidadTrabajo = 0;
+				this.progresoCantidadTrabajo = 0;
+				Player dueno = this.obtenerDueno();
+				if (dueno != null) {
+					dueno.displayClientMessage(Component.literal("§a[" + this.getEtiquetaCorta() + "]: ¡Meta completada! (" + meta + "/" + meta + " de " + tarea + ")"), false);
 				}
 			}
 		}
-
-		return "Guardia " + (nombresUsados.size() + 1);
 	}
 
-	public static List<AldeanoGuardiaEntity> obtenerTodosLosGuardiasDelDueno(ServerLevel level, java.util.UUID ownerId) {
-		List<AldeanoGuardiaEntity> resultado = new ArrayList<>();
-		if (ownerId == null) return resultado;
-		for (Entity entidad : level.getAllEntities()) {
-			if (entidad instanceof AldeanoGuardiaEntity guardia && guardia.isAlive() && ownerId.equals(guardia.getOwnerUUID())) {
-				resultado.add(guardia);
+	public void ganarExperiencia(int cantidad) {
+		if (this.getNivel() >= 30) return;
+		this.experiencia += cantidad;
+		int xpNecesaria = GuardiaSistemas.xpParaSiguienteNivel(this.getNivel());
+		while (this.experiencia >= xpNecesaria && this.getNivel() < 30) {
+			this.experiencia -= xpNecesaria;
+			int nuevoNivel = this.getNivel() + 1;
+			this.setNivel(nuevoNivel);
+			this.heal(6.0F);
+			if (this.level() instanceof ServerLevel sl) {
+				sl.sendParticles(ParticleTypes.HAPPY_VILLAGER, this.getX(), this.getY() + 1.2D, this.getZ(), 16, 0.5D, 0.5D, 0.5D, 0.1D);
+				sl.playSound(null, this.blockPosition(), SoundEvents.PLAYER_LEVELUP, SoundSource.NEUTRAL, 0.9F, 1.2F);
+				this.felicitarCompaneroNivel(sl, nuevoNivel);
+			}
+			Player dueno = this.obtenerDueno();
+			if (dueno != null) {
+				dueno.displayClientMessage(Component.literal("§e[" + this.getEtiquetaCorta() + "] ¡Subió al Nivel " + nuevoNivel + "!"), false);
+			}
+			xpNecesaria = GuardiaSistemas.xpParaSiguienteNivel(this.getNivel());
+		}
+	}
+
+	private void felicitarCompaneroNivel(ServerLevel sl, int nivelAlcanzado) {
+		if (nivelAlcanzado % 5 != 0) return;
+		List<AldeanoGuardiaEntity> cercanos = sl.getEntitiesOfClass(AldeanoGuardiaEntity.class, this.getBoundingBox().inflate(18.0D),
+			g -> g != this && g.isAlive() && this.ownerUUID != null && this.ownerUUID.equals(g.getOwnerUUID()));
+		if (!cercanos.isEmpty()) {
+			AldeanoGuardiaEntity compa = cercanos.get(this.random.nextInt(cercanos.size()));
+			Player dueno = this.obtenerDueno();
+			if (dueno != null) {
+				dueno.displayClientMessage(Component.literal("§7[" + compa.getEtiquetaCorta() + "]: ¡Bien hecho, " + this.getNombrePropio() + "! Nivel " + nivelAlcanzado + " merecido."), false);
 			}
 		}
-		return resultado;
 	}
 
-	private void verificarRitualVacioEnd(ServerLevel endLevel) {
-		List<? extends EnderDragon> dragonesVivos = endLevel.getDragons();
-		if (!dragonesVivos.isEmpty()) {
+	public String getNombreRango() {
+		return switch (this.getRango()) {
+			case 3 -> "Capitán";
+			case 2 -> "General";
+			case 1 -> "Subgeneral";
+			default -> "Soldado";
+		};
+	}
+
+	public String getEtiquetaCorta() {
+		return this.getNombreRango() + " " + this.getNombrePropio();
+	}
+
+	public void actualizarNombreVisible() {
+		int vida = (int) Math.ceil(this.getHealth());
+		int maxVida = (int) Math.ceil(this.getMaxHealth());
+		String colorRango = switch (this.getRango()) {
+			case 3 -> "§6§l";
+			case 2 -> "§b";
+			case 1 -> "§a";
+			default -> "§f";
+		};
+		String sufijoDueno = (this.ownerName != null && !this.ownerName.isEmpty()) ? " §7de " + this.ownerName : "";
+		String texto = colorRango + this.getNombreRango() + " " + this.getNombrePropio()
+			+ " §e[Nv." + this.getNivel() + "] §c❤ " + vida + "/" + maxVida + sufijoDueno;
+		this.setCustomName(Component.literal(texto));
+		this.setCustomNameVisible(true);
+	}
+
+	@Override
+	public void aiStep() {
+		super.aiStep();
+		if (this.level().isClientSide()) return;
+
+		if (this.tickCount % 10 == 0) {
+			this.actualizarMetaCombateSegunArma();
+			this.actualizarNombreVisible();
+		}
+
+		if (this.cooldownCuracion > 0) this.cooldownCuracion--;
+		if (this.cooldownSaltoCritico > 0) this.cooldownSaltoCritico--;
+		if (this.cooldownAvisoHambre > 0) this.cooldownAvisoHambre--;
+
+		this.gestionarCombateTactico();
+		this.gestionarCuracionYComida();
+	}
+
+	private void actualizarMetaCombateSegunArma() {
+		ItemStack mano = this.getMainHandItem();
+		boolean quiereDistancia = (mano.getItem() instanceof BowItem || mano.getItem() instanceof CrossbowItem) && this.tieneFlechasEnMochila();
+		if (quiereDistancia && !this.usandoDistancia) {
+			this.goalSelector.removeGoal(this.metaCuerpoACuerpo);
+			this.goalSelector.addGoal(2, this.metaDistancia);
+			this.usandoDistancia = true;
+		} else if (!quiereDistancia && this.usandoDistancia) {
+			this.goalSelector.removeGoal(this.metaDistancia);
+			this.goalSelector.addGoal(2, this.metaCuerpoACuerpo);
+			this.usandoDistancia = false;
+		}
+	}
+
+	private void gestionarCombateTactico() {
+		LivingEntity objetivo = this.getTarget();
+		if (objetivo == null || !objetivo.isAlive()) return;
+
+		double distSq = this.distanceToSqr(objetivo);
+
+		if (objetivo instanceof Creeper creeper && creeper.getSwellDir() > 0 && distSq < 36.0D) {
+			Vec3 huida = this.position().subtract(creeper.position()).normalize();
+			this.getNavigation().moveTo(this.getX() + huida.x * 7.0D, this.getY(), this.getZ() + huida.z * 7.0D, 1.45D);
 			return;
 		}
 
-		List<ItemEntity> bloquesEnVacio = new ArrayList<>();
-		for (Entity entidad : endLevel.getAllEntities()) {
-			if (entidad instanceof ItemEntity itemEntity && itemEntity.isAlive()) {
-				if (itemEntity.getY() < 0.0D && itemEntity.getItem().is(Items.DIAMOND_BLOCK)) {
-					bloquesEnVacio.add(itemEntity);
+		if (this.usandoDistancia && distSq < 25.0D) {
+			Vec3 retroceso = this.position().subtract(objetivo.position()).normalize();
+			this.getNavigation().moveTo(this.getX() + retroceso.x * 5.0D, this.getY(), this.getZ() + retroceso.z * 5.0D, 1.25D);
+		} else if (!this.usandoDistancia && distSq > 4.0D && distSq < 16.0D && this.onGround() && this.cooldownSaltoCritico == 0) {
+			this.jumpFromGround();
+			this.cooldownSaltoCritico = 35;
+		}
+	}
+
+	private void gestionarCuracionYComida() {
+		if (this.getHealth() < this.getMaxHealth() * 0.65F && this.cooldownCuracion == 0) {
+			for (int i = 0; i < this.mochila.getContainerSize(); i++) {
+				ItemStack stack = this.mochila.getItem(i);
+				if (stack.is(Items.BREAD) || stack.is(Items.COOKED_BEEF) || stack.is(Items.COOKED_PORKCHOP)
+					|| stack.is(Items.COOKED_CHICKEN) || stack.is(Items.GOLDEN_APPLE)) {
+					boolean esDorada = stack.is(Items.GOLDEN_APPLE);
+					stack.shrink(1);
+					this.heal(esDorada ? 12.0F : 6.0F);
+					this.cooldownCuracion = 50;
+					if (this.level() instanceof ServerLevel sl) {
+						sl.playSound(null, this.blockPosition(), SoundEvents.GENERIC_EAT.value(), SoundSource.NEUTRAL, 0.8F, 1.0F);
+					}
+					return;
 				}
 			}
-		}
-
-		if (bloquesEnVacio.isEmpty()) return;
-
-		ItemEntity ofrenda = bloquesEnVacio.get(0);
-		ofrenda.discard();
-
-		int spawnY = endLevel.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, 0, 8);
-		if (spawnY < 50) spawnY = 65;
-		BlockPos posJefe = new BlockPos(0, spawnY, 8);
-
-		CapitanOscuroEntity jefe = CAPITAN_OSCURO.create(endLevel, EntitySpawnReason.EVENT);
-		if (jefe != null) {
-			jefe.snapTo(posJefe.getX() + 0.5D, posJefe.getY(), posJefe.getZ() + 0.5D, 180.0F, 0.0F);
-			endLevel.addFreshEntity(jefe);
-
-			endLevel.playSound(null, posJefe, SoundEvents.WITHER_SPAWN, SoundSource.HOSTILE, 2.0F, 0.85F);
-			for (ServerPlayer sp : endLevel.players()) {
-				sp.sendSystemMessage(Component.literal("§4§l[RITUAL DEL VACÍO] §c¡El Capitán Oscuro ha emergido con su legión de 50 soldados en el centro del End!"));
+			if (this.cooldownAvisoHambre == 0 && this.getHealth() < this.getMaxHealth() * 0.5F) {
+				Player dueno = this.obtenerDueno();
+				if (dueno != null) {
+					dueno.displayClientMessage(Component.literal("§e[" + this.getEtiquetaCorta() + "]: Jefe, estoy herido y me quedé sin pan en la mochila."), false);
+				}
+				this.cooldownAvisoHambre = 600;
 			}
 		}
 	}
 
-	private static void equiparCapitanInicial(AldeanoGuardiaEntity capitan) {
-		capitan.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
-		capitan.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
-		capitan.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
-		capitan.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
-		capitan.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
-	}
-
-	private static boolean esMensajeParaEscuadron(String textoNorm, List<AldeanoGuardiaEntity> misGuardias) {
-		if (textoNorm.endsWith("?")) return true;
-
-		String[] palabrasClave = {
-			"mina", "minar", "pica", "picar", "tala", "talar", "corta", "cortar",
-			"ven", "aqui", "para", "quieto", "detente", "formacion", "formense", "patrulla", "ronda",
-			"sigueme", "siganme", "ataca", "ataquen", "mata", "maten",
-			"capitan", "general", "subgeneral", "soldado", "guardia", "guardias", "escuadron", "todos",
-			"hola", "buenos", "buenas", "como estas", "como estan", "reporte", "estado", "vida", "salud",
-			"donde", "ubicacion", "coordenadas", "que haces", "que hacen", "que tienes", "inventario", "mochila",
-			"pan", "comida", "flechas", "arma", "armadura", "nivel", "experiencia", "historia", "hazanas",
-			"aldea", "fortaleza", "portal", "mansion", "templo", "bastion", "ciudad", "estructura", "monumento",
-			"gracias", "buen trabajo", "peligro", "enemigos", "monstruos", "quien eres", "quienes son"
-		};
-
-		for (String clave : palabrasClave) {
-			if (textoNorm.contains(clave)) return true;
+	private boolean tieneFlechasEnMochila() {
+		if (this.getOffhandItem().is(Items.ARROW)) return true;
+		for (int i = 0; i < this.mochila.getContainerSize(); i++) {
+			if (this.mochila.getItem(i).is(Items.ARROW)) return true;
 		}
-
-		for (AldeanoGuardiaEntity guardia : misGuardias) {
-			String nom = normalizarTexto(guardia.getNombrePropio());
-			if (!nom.isEmpty() && textoNorm.contains(nom)) {
-				return true;
-			}
-			if (guardia.hasCustomName() && guardia.getCustomName() != null) {
-				String custom = normalizarTexto(guardia.getCustomName().getString());
-				if (!custom.isEmpty() && textoNorm.contains(custom)) {
-					return true;
-				}
-			}
-		}
-
 		return false;
 	}
 
-	public static String normalizarTexto(String texto) {
-		if (texto == null) return "";
-		String sinAcentos = Normalizer.normalize(texto, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
-		return sinAcentos.toLowerCase(Locale.ROOT).trim();
+	private void consumirUnaFlecha() {
+		if (this.getOffhandItem().is(Items.ARROW)) {
+			this.getOffhandItem().shrink(1);
+			return;
+		}
+		for (int i = 0; i < this.mochila.getContainerSize(); i++) {
+			ItemStack s = this.mochila.getItem(i);
+			if (s.is(Items.ARROW)) {
+				s.shrink(1);
+				return;
+			}
+		}
 	}
 
-	public static void entregarManualGuardia(ServerPlayer player) {
-		ItemStack libro = new ItemStack(Items.WRITTEN_BOOK);
-		List<Filterable<Component>> paginas = new ArrayList<>();
+	@Override
+	public void performRangedAttack(LivingEntity target, float pullProgress) {
+		if (!(this.level() instanceof ServerLevel sl)) return;
+		if (!this.tieneFlechasEnMochila()) return;
+		this.consumirUnaFlecha();
 
-		paginas.add(Filterable.passThrough(Component.literal(
-			"§lMANUAL DEL GUARDIA\n" +
-			"§r--------------------\n\n" +
-			"Cada guardia nace con un §lnombre único§r y rango:\n" +
-			"§61. Capitán§r (Full Hierro)\n" +
-			"§e2. General\n" +
-			"§a3. Subgeneral\n" +
-			"§74+. Soldados\n\n" +
-			"Si cae un superior, el siguiente asciende solo."
-		)));
+		Arrow flecha = new Arrow(sl, this, new ItemStack(Items.ARROW), this.getMainHandItem());
+		double dx = target.getX() - this.getX();
+		double dy = target.getY(0.333D) - flecha.getY();
+		double dz = target.getZ() - this.getZ();
+		double distHoriz = Math.sqrt(dx * dx + dz * dz);
+		flecha.shoot(dx, dy + distHoriz * 0.18D, dz, 1.8F, 2.5F);
+		flecha.setBaseDamage(4.5D + (this.getNivel() * 0.25D));
+		sl.addFreshEntity(flecha);
+		sl.playSound(null, this.blockPosition(), SoundEvents.ARROW_SHOOT, SoundSource.NEUTRAL, 1.0F, 1.0F);
+	}
 
-		paginas.add(Filterable.passThrough(Component.literal(
-			"§lÓRDENES POR NOMBRE\n" +
-			"§r--------------------\n" +
-			"Habla a uno, a varios o a todos en el chat:\n\n" +
-			"- §9mateo mina 10 diamante\n" +
-			"- §9lucas y diego talan 15 madera\n" +
-			"- §9general ven\n" +
-			"- §9formacion§r (filas firmes)\n" +
-			"- §9patrulla§r (ronda vigilante)"
-		)));
-
-		paginas.add(Filterable.passThrough(Component.literal(
-			"§lCONVERSACIÓN Y MAPA\n" +
-			"§r--------------------\n" +
-			"Puedes charlar y preguntar usando conectores ('y'):\n\n" +
-			"- §9mateo donde estas y que haces\n" +
-			"- §9valeria donde queda una aldea\n" +
-			"- §9reporte§r / §9que tienes\n" +
-			"- §9cuentame tu historia"
-		)));
-
-		paginas.add(Filterable.passThrough(Component.literal(
-			"§lMINERÍA Y COMBATE\n" +
-			"§r--------------------\n" +
-			"- Radio de 64 bloques, antorchas automáticas y pilares desmontables.\n" +
-			"- Agáchate + Clic Der. para abrir su mochila.\n" +
-			"- §6Cuerno de Cabra§r: llama a todos a cualquier distancia."
-		)));
-
-		paginas.add(Filterable.passThrough(Component.literal(
-			"§lJEFE DEL END\n" +
-			"§r--------------------\n" +
-			"Tras vencer a la Ender Dragona, lanza un §bBloque de Diamante§r al vacío del End.\n\n" +
-			"Invocarás al §4Capitán Oscuro§r montado en su corcel negro con su legión de 50 soldados."
-		)));
-
-		WrittenBookContent contenido = new WrittenBookContent(
-			Filterable.passThrough("Manual del Guardia v12"),
-			"Comandante Yolger",
-			0,
-			paginas,
-			true
-		);
-
-		libro.set(DataComponents.WRITTEN_BOOK_CONTENT, contenido);
-
-		if (!player.getInventory().add(libro)) {
-			player.drop(libro, false);
+	@Override
+	public boolean doHurtTarget(ServerLevel level, Entity target) {
+		boolean golpeo = super.doHurtTarget(level, target);
+		if (golpeo && target instanceof LivingEntity vivo && !vivo.isAlive()) {
+			this.monstruosAbatidos++;
+			this.ganarExperiencia(15);
+			if (vivo instanceof Creeper) {
+				Player dueno = this.obtenerDueno();
+				if (dueno != null) {
+					dueno.displayClientMessage(Component.literal("§a[" + this.getEtiquetaCorta() + "]: ¡Creeper neutralizado antes de que explotara!"), false);
+				}
+			}
 		}
-		player.sendSystemMessage(Component.literal("§a[Guardia] Has recibido el §lManual del Guardia v12§r§a."));
+		return golpeo;
+	}
+
+	@Override
+	public boolean hurtServer(ServerLevel level, DamageSource source, float amount) {
+		Entity atacante = source.getEntity();
+		if (atacante instanceof Player p && this.ownerUUID != null && this.ownerUUID.equals(p.getUUID())) {
+			return false;
+		}
+		if (atacante instanceof AldeanoGuardiaEntity otro && this.ownerUUID != null && this.ownerUUID.equals(otro.getOwnerUUID())) {
+			return false;
+		}
+		if (this.getOffhandItem().is(Items.SHIELD) && this.random.nextFloat() < 0.35F) {
+			level.playSound(null, this.blockPosition(), SoundEvents.SHIELD_BLOCK.value(), SoundSource.NEUTRAL, 1.0F, 1.0F);
+			return false;
+		}
+		boolean danado = super.hurtServer(level, source, amount);
+		if (danado && atacante instanceof LivingEntity enemigo) {
+			this.setTarget(enemigo);
+		}
+		return danado;
+	}
+
+	@Override
+	public void die(DamageSource source) {
+		if (this.level() instanceof ServerLevel sl) {
+			Player dueno = this.obtenerDueno();
+			if (dueno != null) {
+				dueno.displayClientMessage(Component.literal("§c[Aviso] " + this.getEtiquetaCorta() + " [Nv." + this.getNivel() + "] ha caído en batalla."), false);
+			}
+			for (int i = 0; i < this.mochila.getContainerSize(); i++) {
+				ItemStack stack = this.mochila.getItem(i);
+				if (!stack.isEmpty()) {
+					this.spawnAtLocation(sl, stack.copy());
+					this.mochila.setItem(i, ItemStack.EMPTY);
+				}
+			}
+			GuardiaSistemas.onGuardiaMuere(sl, this);
+		}
+		super.die(source);
+	}
+
+	@Override
+	protected InteractionResult mobInteract(Player player, InteractionHand hand) {
+		if (this.ownerUUID == null) {
+			this.asignarDueno(player);
+			if (!this.level().isClientSide()) {
+				player.displayClientMessage(Component.literal("§a[" + this.getEtiquetaCorta() + "]: ¡A tus órdenes, " + this.ownerName + "!"), false);
+			}
+			return InteractionResult.SUCCESS;
+		}
+
+		if (!this.ownerUUID.equals(player.getUUID())) {
+			return InteractionResult.PASS;
+		}
+
+		ItemStack stack = player.getItemInHand(hand);
+
+		if (stack.is(Items.NAME_TAG) && stack.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME)) {
+			if (!this.level().isClientSide()) {
+				String nuevoNombre = stack.getHoverName().getString();
+				this.setNombrePropio(nuevoNombre);
+				if (!player.getAbilities().instabuild) stack.shrink(1);
+				player.displayClientMessage(Component.literal("§eAhora me llamo " + this.getEtiquetaCorta() + "."), false);
+			}
+			return InteractionResult.SUCCESS;
+		}
+
+		if (player.isShiftKeyDown()) {
+			if (player instanceof ServerPlayer sp) {
+				sp.openMenu(new SimpleMenuProvider(
+					(id, inv, p) -> ChestMenu.threeRows(id, inv, this.mochila),
+					Component.literal("Mochila de " + this.getEtiquetaCorta())
+				));
+			}
+			return InteractionResult.SUCCESS;
+		}
+
+		if (!stack.isEmpty() && hand == InteractionHand.MAIN_HAND) {
+			Item item = stack.getItem();
+			if (item instanceof SwordItem || item instanceof AxeItem || item instanceof PickaxeItem
+				|| item instanceof BowItem || item instanceof CrossbowItem || item == Items.TRIDENT || item == Items.MACE) {
+				if (!this.level().isClientSide()) {
+					ItemStack anterior = this.getMainHandItem().copy();
+					this.setItemSlot(EquipmentSlot.MAINHAND, stack.copyWithCount(1));
+					if (!player.getAbilities().instabuild) stack.shrink(1);
+					if (!anterior.isEmpty()) this.guardarEnMochilaOInventario(anterior);
+				}
+				return InteractionResult.SUCCESS;
+			}
+			if (item == Items.SHIELD) {
+				if (!this.level().isClientSide()) {
+					ItemStack anterior = this.getOffhandItem().copy();
+					this.setItemSlot(EquipmentSlot.OFFHAND, stack.copyWithCount(1));
+					if (!player.getAbilities().instabuild) stack.shrink(1);
+					if (!anterior.isEmpty()) this.guardarEnMochilaOInventario(anterior);
+				}
+				return InteractionResult.SUCCESS;
+			}
+			EquipmentSlot slotArmadura = this.getEquipmentSlotForItem(stack);
+			if (slotArmadura.isArmor()) {
+				if (!this.level().isClientSide()) {
+					ItemStack anterior = this.getItemBySlot(slotArmadura).copy();
+					this.setItemSlot(slotArmadura, stack.copyWithCount(1));
+					if (!player.getAbilities().instabuild) stack.shrink(1);
+					if (!anterior.isEmpty()) this.guardarEnMochilaOInventario(anterior);
+				}
+				return InteractionResult.SUCCESS;
+			}
+		}
+
+		if (!this.level().isClientSide()) {
+			this.quieto = !this.quieto;
+			this.enPatrulla = false;
+			if (this.quieto) this.getNavigation().stop();
+			player.displayClientMessage(Component.literal("§e[" + this.getEtiquetaCorta() + "]: " + (this.quieto ? "Manteniendo posición." : "Siguiéndote.")), false);
+		}
+		return InteractionResult.SUCCESS;
+	}
+
+	public void guardarEnMochilaOInventario(ItemStack stack) {
+		ItemStack sobrante = this.mochila.addItem(stack);
+		if (!sobrante.isEmpty() && this.level() instanceof ServerLevel sl) {
+			this.spawnAtLocation(sl, sobrante);
+		}
+	}
+
+	public void acudirALlamadaCuerno(Player player) {
+		this.quieto = false;
+		this.enPatrulla = false;
+		this.modoTrabajo = null;
+		this.cazandoAnimales = false;
+		this.setTarget(null);
+		this.teleportTo(player.getX() + (this.random.nextDouble() - 0.5D) * 3.0D, player.getY(), player.getZ() + (this.random.nextDouble() - 0.5D) * 3.0D);
+	}
+
+	public void colocarseEnFormacion(ServerPlayer player, int indiceEnFila, int totalEnEscuadron) {
+		this.quieto = true;
+		this.enPatrulla = false;
+		this.modoTrabajo = null;
+		this.cazandoAnimales = false;
+		this.setTarget(null);
+		this.getNavigation().stop();
+
+		int columnas = Math.max(2, (int) Math.ceil(Math.sqrt(totalEnEscuadron)));
+		int fila = indiceEnFila / columnas;
+		int col = indiceEnFila % columnas;
+
+		float yawRad = (float) Math.toRadians(player.getYRot());
+		double adelanteX = -Math.sin(yawRad);
+		double adelanteZ = Math.cos(yawRad);
+		double derechaX = Math.cos(yawRad);
+		double derechaZ = Math.sin(yawRad);
+
+		double offsetAdelante = 3.0D + (fila * 2.0D);
+		double offsetDerecha = (col - (columnas - 1) / 2.0D) * 2.0D;
+
+		double destX = player.getX() + adelanteX * offsetAdelante + derechaX * offsetDerecha;
+		double destZ = player.getZ() + adelanteZ * offsetAdelante + derechaZ * offsetDerecha;
+		this.teleportTo(destX, player.getY(), destZ);
+		this.setYRot(player.getYRot());
+		this.setYHeadRot(player.getYRot());
+	}
+
+	public void procesarMensajeJugador(ServerPlayer player, String textoOriginal, String textoNorm) {
+		if (textoNorm.equals("ven") || textoNorm.contains("ven aqui") || textoNorm.contains("ven aca")) {
+			this.acudirALlamadaCuerno(player);
+			player.displayClientMessage(Component.literal("§a[" + this.getEtiquetaCorta() + "]: ¡En tu posición, jefe!"), false);
+			return;
+		}
+		if (textoNorm.contains("sigueme") || textoNorm.contains("acompaname") || textoNorm.contains("avance")) {
+			this.quieto = false;
+			this.enPatrulla = false;
+			this.modoTrabajo = null;
+			this.cazandoAnimales = false;
+			this.objetivoJugadorNombre = null;
+			player.displayClientMessage(Component.literal("§a[" + this.getEtiquetaCorta() + "]: Cubriéndote las espaldas."), false);
+			return;
+		}
+		if (textoNorm.equals("para") || textoNorm.equals("alto") || textoNorm.contains("detente") || textoNorm.contains("quieto")) {
+			this.quieto = true;
+			this.enPatrulla = false;
+			this.modoTrabajo = null;
+			this.cazandoAnimales = false;
+			this.setTarget(null);
+			this.getNavigation().stop();
+			player.displayClientMessage(Component.literal("§e[" + this.getEtiquetaCorta() + "]: Alto total. Esperando órdenes."), false);
+			return;
+		}
+		if (textoNorm.contains("patrulla") || textoNorm.contains("vigila")) {
+			this.quieto = false;
+			this.enPatrulla = true;
+			this.modoTrabajo = null;
+			this.cazandoAnimales = false;
+			player.displayClientMessage(Component.literal("§b[" + this.getEtiquetaCorta() + "]: Iniciando ronda de vigilancia en el perímetro."), false);
+			return;
+		}
+		if (textoNorm.startsWith("ataca ") || textoNorm.contains(" ataca ")) {
+			int idx = textoNorm.indexOf("ataca ");
+			String obj = textoOriginal.substring(idx + 6).trim();
+			if (!obj.isEmpty()) {
+				this.quieto = false;
+				this.enPatrulla = false;
+				this.modoTrabajo = null;
+				this.objetivoJugadorNombre = obj;
+				player.displayClientMessage(Component.literal("§c[" + this.getEtiquetaCorta() + "]: ¡Objetivo fijado: " + obj + "!"), false);
+			}
+			return;
+		}
+		if (textoNorm.contains("caza") || textoNorm.contains("comida") || textoNorm.contains("carne")) {
+			this.quieto = false;
+			this.enPatrulla = false;
+			this.modoTrabajo = null;
+			this.cazandoAnimales = true;
+			player.displayClientMessage(Component.literal("§a[" + this.getEtiquetaCorta() + "]: Saliendo a cazar provisiones."), false);
+			return;
+		}
+		if (textoNorm.contains("mina ") || textoNorm.contains("minar ") || textoNorm.contains("pica ")
+			|| textoNorm.contains("tala ") || textoNorm.contains("talar ") || textoNorm.contains("madera")) {
+			this.activarOrdenTrabajo(player, textoNorm);
+			return;
+		}
+
+		this.responderConversacion(player, textoNorm);
+	}
+
+	private void activarOrdenTrabajo(ServerPlayer player, String textoNorm) {
+		String[] palabras = textoNorm.split("\\s+");
+		int cantidad = 0;
+		for (String p : palabras) {
+			if (esSoloDigitos(p)) {
+				try {
+					cantidad = Integer.parseInt(p);
+					break;
+				} catch (NumberFormatException ignored) {}
+			}
+		}
+
+		String recurso = null;
+		if (textoNorm.contains("diamante")) recurso = "diamante";
+		else if (textoNorm.contains("hierro")) recurso = "hierro";
+		else if (textoNorm.contains("oro")) recurso = "oro";
+		else if (textoNorm.contains("carbon")) recurso = "carbon";
+		else if (textoNorm.contains("esmeralda")) recurso = "esmeralda";
+		else if (textoNorm.contains("redstone")) recurso = "redstone";
+		else if (textoNorm.contains("lapislazuli") || textoNorm.contains("lapis")) recurso = "lapislazuli";
+		else if (textoNorm.contains("obsidiana")) recurso = "obsidiana";
+		else if (textoNorm.contains("piedra") || textoNorm.contains("roca")) recurso = "piedra";
+		else if (textoNorm.contains("tierra")) recurso = "tierra";
+		else if (textoNorm.contains("tala") || textoNorm.contains("madera") || textoNorm.contains("tronco")) recurso = "madera";
+
+		if (recurso != null) {
+			this.quieto = false;
+			this.enPatrulla = false;
+			this.cazandoAnimales = false;
+			this.modoTrabajo = recurso;
+			this.metaCantidadTrabajo = Math.max(0, cantidad);
+			this.progresoCantidadTrabajo = 0;
+			String textoMeta = cantidad > 0 ? " (" + cantidad + " unidades)" : " (continuo)";
+			player.displayClientMessage(Component.literal("§b[" + this.getEtiquetaCorta() + "]: ¡Entendido! Voy a recolectar " + recurso + textoMeta + "."), false);
+		}
+	}
+
+	private void responderConversacion(ServerPlayer player, String textoNorm) {
+		String[] segmentos = textoNorm.split("\\b(y|tambien|ademas)\\b|,");
+		List<String> respuestas = new ArrayList<>();
+
+		for (String seg : segmentos) {
+			String s = seg.trim();
+			if (s.isEmpty()) continue;
+
+			if (s.contains("estructura") || s.contains("aldea") || s.contains("fortaleza") || s.contains("portal")
+				|| s.contains("mansion") || s.contains("templo") || s.contains("bastion") || s.contains("ciudad antigua")
+				|| s.contains("monumento") || s.contains("mina abandonada") || s.contains("barco") || s.contains("tesoro")) {
+				respuestas.add(this.buscarEstructuraParaChat(s));
+			} else if (s.contains("donde estas") || s.contains("ubicacion") || s.contains("coordenadas") || s.contains("lejos")) {
+				int dist = (int) Math.round(this.distanceTo(player));
+				respuestas.add("estoy a " + dist + " bloques de ti en X:" + this.getBlockX() + " Y:" + this.getBlockY() + " Z:" + this.getBlockZ());
+			} else if (s.contains("que haces") || s.contains("que aces") || s.contains("trabajo") || s.contains("cuanto llevas")) {
+				if (this.modoTrabajo != null) {
+					String prog = this.metaCantidadTrabajo > 0 ? " (" + this.progresoCantidadTrabajo + "/" + this.metaCantidadTrabajo + ")" : "";
+					respuestas.add("estoy recolectando " + this.modoTrabajo + prog);
+				} else if (this.enPatrulla) {
+					respuestas.add("estoy patrullando el perímetro");
+				} else if (this.quieto) {
+					respuestas.add("mantengo posición firme");
+				} else {
+					respuestas.add("te escolto y vigilo el entorno");
+				}
+			} else if (s.contains("como estas") || s.contains("vida") || s.contains("salud") || s.contains("reporte") || s.contains("estado")) {
+				int hp = (int) Math.ceil(this.getHealth());
+				int max = (int) Math.ceil(this.getMaxHealth());
+				respuestas.add("tengo " + hp + "/" + max + " HP (Nivel " + this.getNivel() + ")");
+			} else if (s.contains("historia") || s.contains("hazana") || s.contains("que has hecho") || s.contains("cuantos mataste")) {
+				respuestas.add("llevo " + this.monstruosAbatidos + " monstruos abatidos y " + this.bloquesMinadosTotal + " bloques recolectados");
+			} else if (s.contains("tienes") || s.contains("inventario") || s.contains("mochila") || s.contains("pan") || s.contains("arma")) {
+				String arma = this.getMainHandItem().isEmpty() ? "puños" : this.getMainHandItem().getHoverName().getString();
+				int panes = this.contarComidaEnMochila();
+				respuestas.add("equipo " + arma + " y llevo " + panes + " raciones de comida en la mochila");
+			} else if (s.contains("peligro") || s.contains("enemigo") || s.contains("monstruo")) {
+				List<Monster> hostiles = this.level().getEntitiesOfClass(Monster.class, this.getBoundingBox().inflate(24.0D), LivingEntity::isAlive);
+				if (hostiles.isEmpty()) {
+					respuestas.add("el perímetro está despejado");
+				} else {
+					respuestas.add("detecto " + hostiles.size() + " hostiles cerca");
+				}
+			} else if (s.contains("hola") || s.contains("buenos dias") || s.contains("buenas tardes") || s.contains("buenas noches")) {
+				respuestas.add("¡Saludos, " + this.ownerName + "! Listo para servir");
+			} else if (s.contains("gracias") || s.contains("buen trabajo")) {
+				respuestas.add("¡Es un honor protegerte!");
+			} else if (s.contains("?")) {
+				respuestas.add("mis sensores tácticos no tienen una respuesta exacta para eso, pero sigo alerta");
+			}
+		}
+
+		if (!respuestas.isEmpty()) {
+			String unido = String.join("; además, ", respuestas);
+			String finalMsg = unido.substring(0, 1).toUpperCase() + unido.substring(1) + ".";
+			player.displayClientMessage(Component.literal("§f[" + this.getEtiquetaCorta() + "]: " + finalMsg), false);
+		}
+	}
+
+	private String buscarEstructuraParaChat(String consulta) {
+		if (!(this.level() instanceof ServerLevel sl)) return "no puedo consultar el mapa ahora";
+
+		String claveTag = null;
+		String nombreBonito = "esa estructura";
+
+		if (consulta.contains("aldea")) {
+			claveTag = "village";
+			nombreBonito = "una Aldea";
+		} else if (consulta.contains("fortaleza") && (consulta.contains("end") || consulta.contains("portal"))) {
+			claveTag = "eye_of_ender_located";
+			nombreBonito = "la Fortaleza del End";
+		} else if (consulta.contains("mansion")) {
+			claveTag = "on_woodland_explorer_maps";
+			nombreBonito = "una Mansión del Bosque";
+		} else if (consulta.contains("monumento") || consulta.contains("templo marino")) {
+			claveTag = "on_ocean_explorer_maps";
+			nombreBonito = "un Monumento Oceánico";
+		} else if (consulta.contains("tesoro")) {
+			claveTag = "on_treasure_maps";
+			nombreBonito = "un Tesoro Enterrado";
+		} else if (consulta.contains("mina abandonada")) {
+			claveTag = "mineshaft";
+			nombreBonito = "una Mina Abandonada";
+		} else if (consulta.contains("barco")) {
+			claveTag = "shipwreck";
+			nombreBonito = "un Barco Naufragado";
+		} else if (consulta.contains("ruina")) {
+			claveTag = "ruined_portal";
+			nombreBonito = "un Portal en Ruinas";
+		}
+
+		if (claveTag == null) {
+			return "no sé ubicar esa estructura en mis mapas";
+		}
+
+		TagKey<Structure> tag = TagKey.create(Registries.STRUCTURE, Identifier.withDefaultNamespace(claveTag));
+		BlockPos hallada = sl.findNearestMapStructure(tag, this.blockPosition(), 100, false);
+		if (hallada == null) {
+			return "no tengo registros ni rastro de " + nombreBonito + " en esta dimensión";
+		}
+
+		int dx = hallada.getX() - this.getBlockX();
+		int dz = hallada.getZ() - this.getBlockZ();
+		int dist = (int) Math.round(Math.sqrt(dx * dx + dz * dz));
+		String dir = obtenerDireccionCardinal(dx, dz);
+		return "mis mapas marcan " + nombreBonito + " a " + dist + " bloques al " + dir + " (X:" + hallada.getX() + ", Z:" + hallada.getZ() + ")";
+	}
+
+	private static String obtenerDireccionCardinal(int dx, int dz) {
+		double angulo = Math.toDegrees(Math.atan2(dz, dx));
+		if (angulo >= -22.5 && angulo < 22.5) return "Este";
+		if (angulo >= 22.5 && angulo < 67.5) return "Sureste";
+		if (angulo >= 67.5 && angulo < 112.5) return "Sur";
+		if (angulo >= 112.5 && angulo < 157.5) return "Suroeste";
+		if (angulo >= -67.5 && angulo < -22.5) return "Noreste";
+		if (angulo >= -112.5 && angulo < -67.5) return "Norte";
+		if (angulo >= -157.5 && angulo < -112.5) return "Noroeste";
+		return "Oeste";
+	}
+
+	private int contarComidaEnMochila() {
+		int total = 0;
+		for (int i = 0; i < this.mochila.getContainerSize(); i++) {
+			ItemStack s = this.mochila.getItem(i);
+			if (s.is(Items.BREAD) || s.is(Items.COOKED_BEEF) || s.is(Items.COOKED_PORKCHOP)
+				|| s.is(Items.COOKED_CHICKEN) || s.is(Items.GOLDEN_APPLE)) {
+				total += s.getCount();
+			}
+		}
+		return total;
+	}
+
+	private static boolean esSoloDigitos(String s) {
+		if (s == null || s.isEmpty()) return false;
+		for (int i = 0; i < s.length(); i++) {
+			if (!Character.isDigit(s.charAt(i))) return false;
+		}
+		return true;
+	}
+
+	@Override
+	protected void addAdditionalSaveData(ValueOutput output) {
+		super.addAdditionalSaveData(output);
+		output.putInt("Nivel", this.getNivel());
+		output.putInt("Rango", this.getRango());
+		output.putInt("NumeroGuardia", this.getNumeroGuardia());
+		output.putString("NombrePropio", this.getNombrePropio());
+		output.putInt("Experiencia", this.experiencia);
+		output.putBoolean("Quieto", this.quieto);
+		output.putBoolean("EnPatrulla", this.enPatrulla);
+		output.putInt("MonstruosAbatidos", this.monstruosAbatidos);
+		output.putInt("BloquesMinadosTotal", this.bloquesMinadosTotal);
+		if (this.ownerUUID != null) {
+			output.putString("OwnerUUID", this.ownerUUID.toString());
+			output.putString("OwnerName", this.ownerName);
+		}
+	}
+
+	@Override
+	protected void readAdditionalSaveData(ValueInput input) {
+		super.readAdditionalSaveData(input);
+		this.entityData.set(NIVEL, input.getIntOr("Nivel", 1));
+		this.entityData.set(RANGO, input.getIntOr("Rango", 0));
+		this.entityData.set(NUMERO_GUARDIA, input.getIntOr("NumeroGuardia", 1));
+		this.entityData.set(NOMBRE_PROPIO, input.getStringOr("NombrePropio", "Guardia"));
+		this.experiencia = input.getIntOr("Experiencia", 0);
+		this.quieto = input.getBooleanOr("Quieto", false);
+		this.enPatrulla = input.getBooleanOr("EnPatrulla", false);
+		this.monstruosAbatidos = input.getIntOr("MonstruosAbatidos", 0);
+		this.bloquesMinadosTotal = input.getIntOr("BloquesMinadosTotal", 0);
+		String uuidStr = input.getStringOr("OwnerUUID", "");
+		if (!uuidStr.isEmpty()) {
+			try {
+				this.ownerUUID = UUID.fromString(uuidStr);
+			} catch (IllegalArgumentException ignored) {}
+		}
+		this.ownerName = input.getStringOr("OwnerName", "");
+		GuardiaSistemas.aplicarAtributosPorNivel(this);
+		this.actualizarNombreVisible();
 	}
 }
