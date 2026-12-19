@@ -380,7 +380,7 @@ public class TemplateMod implements ModInitializer {
 
 	public static String normalizarTexto(String texto) {
 		if (texto == null) return "";
-		String sinAcentos = Normalizer.normalize(texto, Normalizer.Form.NFD).replaceAll("\p{M}", "");
+		String sinAcentos = Normalizer.normalize(texto, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
 		return sinAcentos.toLowerCase(Locale.ROOT).trim();
 	}
 
