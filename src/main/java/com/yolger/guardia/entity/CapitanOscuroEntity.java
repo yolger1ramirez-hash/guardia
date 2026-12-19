@@ -117,7 +117,7 @@ public class CapitanOscuroEntity extends Monster {
 		Horse caballo = EntityType.HORSE.create(serverLevel, EntitySpawnReason.EVENT);
 		if (caballo != null) {
 			caballo.setPos(this.getX(), this.getY(), this.getZ());
-			caballo.set(DataComponents.HORSE_VARIANT, Variant.BLACK);
+			caballo.setComponent(DataComponents.HORSE_VARIANT, Variant.BLACK);
 			caballo.setTamed(true);
 			caballo.setItemSlot(EquipmentSlot.SADDLE, new ItemStack(Items.SADDLE));
 			caballo.setItemSlot(EquipmentSlot.BODY, new ItemStack(Items.DIAMOND_HORSE_ARMOR));
