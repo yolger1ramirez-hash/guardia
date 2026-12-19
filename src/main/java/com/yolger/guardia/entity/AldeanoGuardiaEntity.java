@@ -590,7 +590,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 	}
 
 	private void responderConversacion(ServerPlayer player, String textoCompleto) {
-		String[] preguntas = textoCompleto.split("\b(y|tambien|ademas)\b|\?");
+		String[] preguntas = textoCompleto.split("\\b(y|tambien|ademas)\\b|\\?");
 		List<String> respuestas = new ArrayList<>();
 
 		for (String p : preguntas) {
