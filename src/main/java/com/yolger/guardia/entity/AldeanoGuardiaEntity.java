@@ -672,6 +672,7 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		if (texto.contains("hierro")) return "HIERRO";
 		if (texto.contains("oro")) return "ORO";
 		if (texto.contains("carbon")) return "CARBON";
+		if (texto.contains("piedra") || texto.contains("roca")) return "PIEDRA";
 		return null;
 	}
 
