@@ -29,12 +29,6 @@ public class LegionOscuraRenderer<T extends Mob> extends HumanoidMobRenderer<T, 
 	}
 
 	@Override
-	public void extractRenderState(T entity, HumanoidRenderState state, float partialTick) {
-		super.extractRenderState(entity, state, partialTick);
-		state.isRiding = entity.isPassenger();
-	}
-
-	@Override
 	public Identifier getTextureLocation(HumanoidRenderState state) {
 		return this.textura;
 	}
