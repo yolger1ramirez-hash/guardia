@@ -13,13 +13,10 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.EnumSet;
@@ -179,9 +176,12 @@ public class GuardiaMetas {
 
 	public static class TrabajarGoal extends Goal {
 		private final AldeanoGuardiaEntity guardia;
-		private BlockPos objetivoActual = null;
+		private BlockPos mineralMeta = null;
 		private int ticksPicado = 0;
 		private int ticksAntorcha = 0;
+		private int ticksAtascado = 0;
+		private int ticksEscaneo = 0;
+		private Vec3 ultimaPos = Vec3.ZERO;
 		private Direction direccionTunel = Direction.NORTH;
 
 		public TrabajarGoal(AldeanoGuardiaEntity guardia) {
@@ -201,10 +201,15 @@ public class GuardiaMetas {
 
 		@Override
 		public void start() {
-			Direction[] horizontales = {Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST};
-			this.direccionTunel = horizontales[Math.abs(this.guardia.getNumeroGuardia()) % horizontales.length];
-			this.objetivoActual = null;
+			this.direccionTunel = this.guardia.getDirection();
+			if (this.direccionTunel.getAxis().isVertical()) {
+				this.direccionTunel = Direction.NORTH;
+			}
+			this.mineralMeta = null;
 			this.ticksPicado = 0;
+			this.ticksAtascado = 0;
+			this.ticksEscaneo = 0;
+			this.ultimaPos = this.guardia.position();
 		}
 
 		@Override
@@ -225,70 +230,209 @@ public class GuardiaMetas {
 				}
 			}
 
-			if (this.objetivoActual == null || !esBloqueValidoParaModo(serverLevel, this.objetivoActual, modo)) {
-				this.objetivoActual = buscarBloqueObjetivo(serverLevel, modo);
-				this.ticksPicado = 0;
+			if (this.mineralMeta != null && !esBloqueValidoParaModo(serverLevel, this.mineralMeta, modo)) {
+				this.mineralMeta = null;
 			}
 
-			if (this.objetivoActual == null) {
+			if (this.mineralMeta == null && --this.ticksEscaneo <= 0) {
+				this.ticksEscaneo = 12;
+				this.mineralMeta = buscarBloqueObjetivo(serverLevel, modo);
+			}
+
+			if (this.mineralMeta == null) {
 				if ("MINAR".equals(modo)) {
-					avanzarTunelSeguro(serverLevel);
+					avanzarTunelEnDireccion(serverLevel, this.direccionTunel, true);
 				}
 				return;
 			}
 
+			if (this.guardia.position().distanceToSqr(this.ultimaPos) < 0.03D) {
+				this.ticksAtascado++;
+			} else {
+				this.ticksAtascado = 0;
+				this.ultimaPos = this.guardia.position();
+			}
+
 			double distSq = this.guardia.distanceToSqr(
-				this.objetivoActual.getX() + 0.5D,
-				this.objetivoActual.getY() + 0.5D,
-				this.objetivoActual.getZ() + 0.5D
+				this.mineralMeta.getX() + 0.5D,
+				this.mineralMeta.getY() + 0.5D,
+				this.mineralMeta.getZ() + 0.5D
 			);
 
-			if (distSq > 12.25D) {
+			if (distSq <= 14.0D) {
+				BlockPos bloqueIntermedio = buscarBloqueEnMedio(serverLevel, this.mineralMeta);
+				if (bloqueIntermedio != null) {
+					picarBloqueConAnimacion(serverLevel, bloqueIntermedio, false);
+				} else {
+					picarBloqueConAnimacion(serverLevel, this.mineralMeta, true);
+				}
+				return;
+			}
+
+			if (this.ticksAtascado < 6) {
 				this.guardia.getNavigation().moveTo(
-					this.objetivoActual.getX() + 0.5D,
-					this.objetivoActual.getY(),
-					this.objetivoActual.getZ() + 0.5D,
-					1.18D
+					this.mineralMeta.getX() + 0.5D,
+					this.mineralMeta.getY(),
+					this.mineralMeta.getZ() + 0.5D,
+					1.22D
 				);
+			}
+
+			if (this.ticksAtascado >= 6 || this.guardia.getNavigation().isDone()) {
+				abrirCaminoHacia(serverLevel, this.mineralMeta);
+			}
+		}
+
+		private BlockPos buscarBloqueEnMedio(ServerLevel level, BlockPos destino) {
+			BlockPos pies = this.guardia.blockPosition();
+			BlockPos ojos = pies.above();
+			int dx = Integer.compare(destino.getX(), pies.getX());
+			int dy = Integer.compare(destino.getY(), pies.getY());
+			int dz = Integer.compare(destino.getZ(), pies.getZ());
+
+			if (dy < 0) {
+				BlockPos abajo = pies.below();
+				if (!abajo.equals(destino) && esRompible(level, abajo)) return abajo;
+			}
+
+			BlockPos pasoOjos = ojos.offset(dx, Integer.compare(destino.getY(), ojos.getY()), dz);
+			if (!pasoOjos.equals(destino) && esRompible(level, pasoOjos)) return pasoOjos;
+
+			BlockPos pasoPies = pies.offset(dx, 0, dz);
+			if (!pasoPies.equals(destino) && esRompible(level, pasoPies)) return pasoPies;
+
+			return null;
+		}
+
+		private void abrirCaminoHacia(ServerLevel level, BlockPos destino) {
+			BlockPos pies = this.guardia.blockPosition();
+			int dx = destino.getX() - pies.getX();
+			int dy = destino.getY() - pies.getY();
+			int dz = destino.getZ() - pies.getZ();
+
+			Direction dir;
+			if (Math.abs(dx) >= Math.abs(dz)) {
+				dir = dx >= 0 ? Direction.EAST : Direction.WEST;
+			} else {
+				dir = dz >= 0 ? Direction.SOUTH : Direction.NORTH;
+			}
+
+			if (dy < -1) {
+				BlockPos adelante = pies.relative(dir);
+				if (esRompible(level, adelante.above())) {
+					picarBloqueConAnimacion(level, adelante.above(), false);
+					return;
+				}
+				if (esRompible(level, adelante)) {
+					picarBloqueConAnimacion(level, adelante, false);
+					return;
+				}
+				BlockPos escalonAbajo = adelante.below();
+				if (esRompible(level, escalonAbajo)) {
+					picarBloqueConAnimacion(level, escalonAbajo, false);
+					return;
+				}
+				BlockPos bajoPies = pies.below();
+				if (esRompible(level, bajoPies)) {
+					picarBloqueConAnimacion(level, bajoPies, false);
+					return;
+				}
+			}
+
+			if (dy > 1) {
+				BlockPos techo = pies.above(2);
+				if (esRompible(level, techo)) {
+					picarBloqueConAnimacion(level, techo, false);
+					return;
+				}
+				BlockPos escalonArriba = pies.relative(dir).above(2);
+				if (esRompible(level, escalonArriba)) {
+					picarBloqueConAnimacion(level, escalonArriba, false);
+					return;
+				}
+			}
+
+			avanzarTunelEnDireccion(level, dir, false);
+		}
+
+		private void avanzarTunelEnDireccion(ServerLevel level, Direction dir, boolean bajarSiSuperficie) {
+			BlockPos pies = this.guardia.blockPosition();
+			BlockPos frentePies = pies.relative(dir);
+			BlockPos frenteCabeza = frentePies.above();
+			BlockPos sueloFrente = frentePies.below();
+
+			if (bajarSiSuperficie && level.canSeeSky(pies) && esRompible(level, sueloFrente)) {
+				if (esRompible(level, frenteCabeza)) {
+					picarBloqueConAnimacion(level, frenteCabeza, false);
+					return;
+				}
+				if (esRompible(level, frentePies)) {
+					picarBloqueConAnimacion(level, frentePies, false);
+					return;
+				}
+				picarBloqueConAnimacion(level, sueloFrente, false);
 				return;
 			}
 
-			BlockPos bloqueAQuitar = obtenerBloqueEnLineaDeVision(serverLevel, this.objetivoActual);
-			if (bloqueAQuitar == null) {
-				this.objetivoActual = null;
+			if (level.getBlockState(sueloFrente).isAir() || !level.getFluidState(sueloFrente).isEmpty()) {
+				if (this.guardia.consumirMaterialConstruccion()) {
+					level.setBlock(sueloFrente, Blocks.COBBLESTONE.defaultBlockState(), 3);
+				} else if (!level.getFluidState(sueloFrente).isEmpty()) {
+					this.direccionTunel = this.direccionTunel.getClockWise();
+					return;
+				}
+			}
+
+			if (esRompible(level, frenteCabeza)) {
+				picarBloqueConAnimacion(level, frenteCabeza, false);
+				return;
+			}
+			if (esRompible(level, frentePies)) {
+				picarBloqueConAnimacion(level, frentePies, false);
 				return;
 			}
 
-			BlockState estado = serverLevel.getBlockState(bloqueAQuitar);
-			if (estado.isAir() || estado.is(Blocks.BEDROCK) || estado.getDestroySpeed(serverLevel, bloqueAQuitar) < 0) {
-				this.objetivoActual = null;
+			if (level.getBlockState(frenteCabeza).is(Blocks.BEDROCK) || level.getBlockState(frentePies).is(Blocks.BEDROCK)) {
+				this.direccionTunel = this.direccionTunel.getClockWise();
+				this.mineralMeta = null;
 				return;
 			}
 
-			this.guardia.getLookControl().setLookAt(
-				bloqueAQuitar.getX() + 0.5D,
-				bloqueAQuitar.getY() + 0.5D,
-				bloqueAQuitar.getZ() + 0.5D,
-				30.0F,
-				30.0F
-			);
+			this.guardia.getNavigation().moveTo(frentePies.getX() + 0.5D, frentePies.getY(), frentePies.getZ() + 0.5D, 1.22D);
+			this.ticksAtascado = 0;
+		}
+
+		private boolean esRompible(Level level, BlockPos pos) {
+			BlockState st = level.getBlockState(pos);
+			return !st.isAir() && !st.is(Blocks.BEDROCK) && st.getFluidState().isEmpty() && st.getDestroySpeed(level, pos) >= 0;
+		}
+
+		private void picarBloqueConAnimacion(ServerLevel serverLevel, BlockPos pos, boolean esMetaFinal) {
+			BlockState estado = serverLevel.getBlockState(pos);
+			if (!esRompible(serverLevel, pos)) {
+				if (esMetaFinal) this.mineralMeta = null;
+				return;
+			}
+
+			this.guardia.getLookControl().setLookAt(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D, 30.0F, 30.0F);
 
 			int delayBase = Math.max(3, 5 - (this.guardia.getNivel() / 8));
 			if (++this.ticksPicado >= delayBase) {
 				this.ticksPicado = 0;
+				this.ticksAtascado = 0;
 				this.guardia.swing(InteractionHand.MAIN_HAND);
 				this.guardia.equiparHerramientaParaBloque(estado);
 
 				List<ItemStack> drops = net.minecraft.world.level.block.Block.getDrops(
 					estado,
 					serverLevel,
-					bloqueAQuitar,
-					serverLevel.getBlockEntity(bloqueAQuitar),
+					pos,
+					serverLevel.getBlockEntity(pos),
 					this.guardia,
 					this.guardia.getMainHandItem()
 				);
 
-				serverLevel.destroyBlock(bloqueAQuitar, false, this.guardia);
+				serverLevel.destroyBlock(pos, false, this.guardia);
 				for (ItemStack drop : drops) {
 					ItemStack sobrante = this.guardia.guardarEnMochila(drop);
 					if (!sobrante.isEmpty()) {
@@ -296,11 +440,11 @@ public class GuardiaMetas {
 					}
 				}
 
-				if (bloqueAQuitar.equals(this.objetivoActual)) {
+				if (esMetaFinal || esBloqueValidoParaModo(serverLevel, pos, this.guardia.getModoTrabajo())) {
 					int xp = GuardiaSistemas.calcularXpPorBloque(estado);
 					this.guardia.ganarExperiencia(xp);
 					this.guardia.registrarBloqueRecolectado(1);
-					this.objetivoActual = null;
+					if (esMetaFinal) this.mineralMeta = null;
 				}
 			}
 		}
@@ -320,60 +464,17 @@ public class GuardiaMetas {
 			}
 		}
 
-		private BlockPos obtenerBloqueEnLineaDeVision(Level level, BlockPos destino) {
-			Vec3 ojos = this.guardia.getEyePosition();
-			Vec3 centro = new Vec3(destino.getX() + 0.5D, destino.getY() + 0.5D, destino.getZ() + 0.5D);
-			BlockHitResult hit = level.clip(new ClipContext(ojos, centro, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this.guardia));
-			if (hit.getType() == HitResult.Type.BLOCK) {
-				BlockPos golpeado = hit.getBlockPos();
-				if (!golpeado.equals(destino)) {
-					BlockState st = level.getBlockState(golpeado);
-					if (st.is(Blocks.BEDROCK) || st.getDestroySpeed(level, golpeado) < 0) {
-						return null;
-					}
-					return golpeado;
-				}
-			}
-			return destino;
-		}
-
-		private void avanzarTunelSeguro(ServerLevel level) {
-			BlockPos frentePies = this.guardia.blockPosition().relative(this.direccionTunel);
-			BlockPos frenteCabeza = frentePies.above();
-			BlockPos sueloFrente = frentePies.below();
-
-			if (level.getBlockState(sueloFrente).isAir() || !level.getFluidState(sueloFrente).isEmpty()) {
-				if (this.guardia.consumirMaterialConstruccion()) {
-					level.setBlock(sueloFrente, Blocks.COBBLESTONE.defaultBlockState(), 3);
-				} else {
-					this.direccionTunel = this.direccionTunel.getClockWise();
-					return;
-				}
-			}
-
-			if (!level.getBlockState(frenteCabeza).isAir()) {
-				this.objetivoActual = frenteCabeza;
-				return;
-			}
-			if (!level.getBlockState(frentePies).isAir()) {
-				this.objetivoActual = frentePies;
-				return;
-			}
-			this.guardia.getNavigation().moveTo(frentePies.getX() + 0.5D, frentePies.getY(), frentePies.getZ() + 0.5D, 1.15D);
-		}
-
 		private BlockPos buscarBloqueObjetivo(ServerLevel level, String modo) {
 			BlockPos centro = this.guardia.blockPosition();
-			int radio = "TALAR".equals(modo) ? 24 : 20;
+			int radio = "TALAR".equals(modo) ? 20 : ("PIEDRA".equals(this.guardia.getFiltroRecurso()) ? 10 : 22);
 			BlockPos mejor = null;
 			double mejorDist = Double.MAX_VALUE;
 
-			for (int dx = -radio; dx <= radio; dx += 2) {
-				for (int dy = -8; dy <= 10; dy++) {
-					for (int dz = -radio; dz <= radio; dz += 2) {
+			for (int dx = -radio; dx <= radio; dx++) {
+				for (int dy = -12; dy <= 8; dy++) {
+					for (int dz = -radio; dz <= radio; dz++) {
 						BlockPos pos = centro.offset(dx, dy, dz);
 						if (!esBloqueValidoParaModo(level, pos, modo)) continue;
-						if (obtenerBloqueEnLineaDeVision(level, pos) == null) continue;
 						double d = pos.distSqr(centro);
 						if (d < mejorDist) {
 							mejorDist = d;
@@ -393,6 +494,10 @@ public class GuardiaMetas {
 			}
 			if ("MINAR".equals(modo)) {
 				String filtro = this.guardia.getFiltroRecurso();
+				if ("PIEDRA".equals(filtro)) {
+					return st.is(Blocks.STONE) || st.is(Blocks.DEEPSLATE) || st.is(Blocks.COBBLESTONE)
+						|| st.is(Blocks.ANDESITE) || st.is(Blocks.GRANITE) || st.is(Blocks.DIORITE) || st.is(Blocks.TUFF);
+				}
 				if ("DIAMANTE".equals(filtro)) {
 					return st.is(Blocks.DIAMOND_ORE) || st.is(Blocks.DEEPSLATE_DIAMOND_ORE);
 				}
