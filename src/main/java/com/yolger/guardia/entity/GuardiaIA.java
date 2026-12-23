@@ -30,6 +30,9 @@ public class GuardiaIA {
 		.connectTimeout(Duration.ofSeconds(6))
 		.build();
 
+	private static final String URL_GROQ = "https://groq.com" + "/openai/v1/chat/completions";
+	private static final String URL_GEMINI = "https://googleapis.com" + "/v1beta/models/gemini-2.5-flash:generateContent?key=";
+
 	private static final Map<UUID, List<String>> HISTORIAL_CHARLA = new ConcurrentHashMap<>();
 	private static final Pattern PATRON_ACCION = Pattern.compile("^\\[ACCION:([A-Z0-9_]+)\\]\\s*");
 	private static String apiKeyCache = null;
@@ -67,6 +70,10 @@ public class GuardiaIA {
 		} catch (Exception ignored) {}
 		apiKeyCache = "";
 		return "";
+	}
+
+	public static boolean tieneIAExternaActiva() {
+		return !obtenerApiKey().isEmpty();
 	}
 
 	public static void responderConIAAsync(AldeanoGuardiaEntity guardia, ServerPlayer jugador, String mensajeJugador, String contextoVivo, Runnable respaldoOffline) {
@@ -138,7 +145,7 @@ public class GuardiaIA {
 							guardia.aplicarAccionDesdeIA(jugador, accionFinal);
 						}
 						if (jugador.isAlive() && !textoFinal.isEmpty()) {
-							jugador.displayClientMessage(Component.literal("§b[" + nombreCorto + "]: §f" + textoFinal), false);
+							jugador.displayClientMessage(Component.literal("§b[" + nombreCorto + "]: §f" + limpia), false);
 						}
 					});
 					return;
@@ -169,7 +176,7 @@ public class GuardiaIA {
 		body.add("messages", messages);
 
 		HttpRequest req = HttpRequest.newBuilder()
-			.uri(URI.create("https://groq.com"))
+			.uri(URI.create(URL_GROQ))
 			.timeout(Duration.ofSeconds(8))
 			.header("Content-Type", "application/json")
 			.header("Authorization", "Bearer " + apiKey)
@@ -199,7 +206,7 @@ public class GuardiaIA {
 		body.add("contents", contents);
 
 		HttpRequest req = HttpRequest.newBuilder()
-			.uri(URI.create("https://googleapis.com" + apiKey))
+			.uri(URI.create(URL_GEMINI + apiKey))
 			.timeout(Duration.ofSeconds(8))
 			.header("Content-Type", "application/json")
 			.POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
