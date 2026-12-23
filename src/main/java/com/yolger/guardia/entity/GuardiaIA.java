@@ -145,7 +145,7 @@ public class GuardiaIA {
 							guardia.aplicarAccionDesdeIA(jugador, accionFinal);
 						}
 						if (jugador.isAlive() && !textoFinal.isEmpty()) {
-							jugador.displayClientMessage(Component.literal("§b[" + nombreCorto + "]: §f" + limpia), false);
+							jugador.displayClientMessage(Component.literal("§b[" + nombreCorto + "]: §f" + textoFinal), false);
 						}
 					});
 					return;
