@@ -35,50 +35,65 @@ public class GuardiaIA {
 
 	private static final Map<UUID, List<String>> HISTORIAL_CHARLA = new ConcurrentHashMap<>();
 	private static final Pattern PATRON_ACCION = Pattern.compile("^\\[ACCION:([A-Z0-9_]+)\\]\\s*");
-	private static String apiKeyCache = null;
+	private static String claveGeminiCache = "";
+	private static String claveGroqCache = "";
 	private static long ultimaLecturaConfig = 0;
 
-	public static String obtenerApiKey() {
+	public static void recargarClavesSiNecesario() {
 		long ahora = System.currentTimeMillis();
-		if (apiKeyCache != null && (ahora - ultimaLecturaConfig) < 15000) {
-			return apiKeyCache;
-		}
+		if ((ahora - ultimaLecturaConfig) < 15000) return;
 		ultimaLecturaConfig = ahora;
+
+		String gemini = "";
+		String groq = "";
 		try {
 			Path configDir = FabricLoader.getInstance().getConfigDir();
 			Path archivo = configDir.resolve("guardia_ia.txt");
 			if (!Files.exists(archivo)) {
 				String plantilla = """
-					# Pega tu API Key gratuita de Groq (gsk_...) o Google AI Studio (AIza...) en la linea de abajo:
-					API_KEY=PEGA_TU_CLAVE_AQUI
+					# Pega tus API Keys gratuitas abajo (puedes poner una o las dos):
+					API_KEY_GEMINI=PEGA_TU_CLAVE_GEMINI_AQUI
+					API_KEY_GROQ=PEGA_TU_CLAVE_GROQ_AQUI
 					""";
 				Files.writeString(archivo, plantilla, StandardCharsets.UTF_8);
-				apiKeyCache = "";
-				return "";
+				claveGeminiCache = "";
+				claveGroqCache = "";
+				return;
 			}
 			List<String> lineas = Files.readAllLines(archivo, StandardCharsets.UTF_8);
 			for (String linea : lineas) {
 				String l = linea.trim();
-				if (l.startsWith("API_KEY=")) {
-					String valor = l.substring("API_KEY=".length()).trim();
-					if (!valor.isEmpty() && !valor.equals("PEGA_TU_CLAVE_AQUI")) {
-						apiKeyCache = valor;
-						return valor;
+				if (l.startsWith("API_KEY_GEMINI=")) {
+					String v = l.substring("API_KEY_GEMINI=".length()).trim();
+					if (!v.isEmpty() && !v.startsWith("PEGA_TU_CLAVE")) gemini = v;
+				} else if (l.startsWith("API_KEY_GROQ=")) {
+					String v = l.substring("API_KEY_GROQ=".length()).trim();
+					if (!v.isEmpty() && !v.startsWith("PEGA_TU_CLAVE")) groq = v;
+				} else if (l.startsWith("API_KEY=")) {
+					String v = l.substring("API_KEY=".length()).trim();
+					if (!v.isEmpty() && !v.startsWith("PEGA_TU_CLAVE")) {
+						if (v.startsWith("gsk_")) groq = v;
+						else gemini = v;
 					}
 				}
 			}
 		} catch (Exception ignored) {}
-		apiKeyCache = "";
-		return "";
+
+		claveGeminiCache = gemini;
+		claveGroqCache = groq;
 	}
 
 	public static boolean tieneIAExternaActiva() {
-		return !obtenerApiKey().isEmpty();
+		recargarClavesSiNecesario();
+		return !claveGeminiCache.isEmpty() || !claveGroqCache.isEmpty();
 	}
 
 	public static void responderConIAAsync(AldeanoGuardiaEntity guardia, ServerPlayer jugador, String mensajeJugador, String contextoVivo, Runnable respaldoOffline) {
-		String apiKey = obtenerApiKey();
-		if (apiKey.isEmpty()) {
+		recargarClavesSiNecesario();
+		final String keyGemini = claveGeminiCache;
+		final String keyGroq = claveGroqCache;
+
+		if (keyGemini.isEmpty() && keyGroq.isEmpty()) {
 			respaldoOffline.run();
 			return;
 		}
@@ -115,9 +130,13 @@ public class GuardiaIA {
 
 		CompletableFuture.runAsync(() -> {
 			try {
-				String respuestaTexto = (apiKey.startsWith("AIza") || apiKey.startsWith("AQ."))
-					? consultarGemini(apiKey, promptSistema, mensajeJugador)
-					: consultarGroq(apiKey, promptSistema, mensajeJugador);
+				String respuestaTexto = null;
+				if (!keyGemini.isEmpty()) {
+					respuestaTexto = consultarGemini(keyGemini, promptSistema, mensajeJugador);
+				}
+				if ((respuestaTexto == null || respuestaTexto.isBlank()) && !keyGroq.isEmpty()) {
+					respuestaTexto = consultarGroq(keyGroq, promptSistema, mensajeJugador);
+				}
 
 				if (respuestaTexto != null && !respuestaTexto.isBlank()) {
 					String limpia = respuestaTexto.replace("\n", " ").replace("\r", " ").trim();
