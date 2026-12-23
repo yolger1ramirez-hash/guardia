@@ -201,10 +201,8 @@ public class GuardiaMetas {
 
 		@Override
 		public void start() {
-			this.direccionTunel = this.guardia.getDirection();
-			if (this.direccionTunel.getAxis().isVertical()) {
-				this.direccionTunel = Direction.NORTH;
-			}
+			Direction[] dirs = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
+			this.direccionTunel = dirs[Math.abs(this.guardia.getNumeroGuardia()) % 4];
 			this.mineralMeta = null;
 			this.ticksPicado = 0;
 			this.ticksAtascado = 0;
@@ -218,9 +216,11 @@ public class GuardiaMetas {
 			String modo = this.guardia.getModoTrabajo();
 			if (modo == null) return;
 
-			recogerDropsCercanos(serverLevel);
+			if (this.guardia.tickCount % 5 == 0) {
+				recogerDropsCercanos(serverLevel);
+			}
 
-			if (++this.ticksAntorcha >= 25) {
+			if (++this.ticksAntorcha >= 30) {
 				this.ticksAntorcha = 0;
 				BlockPos pies = this.guardia.blockPosition();
 				if (serverLevel.getMaxLocalRawBrightness(pies) <= 2 && serverLevel.getBlockState(pies).isAir()) {
@@ -235,7 +235,7 @@ public class GuardiaMetas {
 			}
 
 			if (this.mineralMeta == null && --this.ticksEscaneo <= 0) {
-				this.ticksEscaneo = 12;
+				this.ticksEscaneo = 20;
 				this.mineralMeta = buscarBloqueObjetivo(serverLevel, modo);
 			}
 
@@ -246,7 +246,7 @@ public class GuardiaMetas {
 				return;
 			}
 
-			if (this.guardia.position().distanceToSqr(this.ultimaPos) < 0.03D) {
+			if (this.guardia.position().distanceToSqr(this.ultimaPos) < 0.02D) {
 				this.ticksAtascado++;
 			} else {
 				this.ticksAtascado = 0;
@@ -259,7 +259,7 @@ public class GuardiaMetas {
 				this.mineralMeta.getZ() + 0.5D
 			);
 
-			if (distSq <= 14.0D) {
+			if (distSq <= 12.25D) {
 				BlockPos bloqueIntermedio = buscarBloqueEnMedio(serverLevel, this.mineralMeta);
 				if (bloqueIntermedio != null) {
 					picarBloqueConAnimacion(serverLevel, bloqueIntermedio, false);
@@ -269,16 +269,14 @@ public class GuardiaMetas {
 				return;
 			}
 
-			if (this.ticksAtascado < 6) {
+			if (this.ticksAtascado < 8) {
 				this.guardia.getNavigation().moveTo(
 					this.mineralMeta.getX() + 0.5D,
 					this.mineralMeta.getY(),
 					this.mineralMeta.getZ() + 0.5D,
-					1.22D
+					1.2D
 				);
-			}
-
-			if (this.ticksAtascado >= 6 || this.guardia.getNavigation().isDone()) {
+			} else {
 				abrirCaminoHacia(serverLevel, this.mineralMeta);
 			}
 		}
@@ -310,46 +308,21 @@ public class GuardiaMetas {
 			int dy = destino.getY() - pies.getY();
 			int dz = destino.getZ() - pies.getZ();
 
-			Direction dir;
-			if (Math.abs(dx) >= Math.abs(dz)) {
-				dir = dx >= 0 ? Direction.EAST : Direction.WEST;
-			} else {
-				dir = dz >= 0 ? Direction.SOUTH : Direction.NORTH;
-			}
+			Direction dir = Math.abs(dx) >= Math.abs(dz)
+				? (dx >= 0 ? Direction.EAST : Direction.WEST)
+				: (dz >= 0 ? Direction.SOUTH : Direction.NORTH);
 
 			if (dy < -1) {
 				BlockPos adelante = pies.relative(dir);
-				if (esRompible(level, adelante.above())) {
-					picarBloqueConAnimacion(level, adelante.above(), false);
-					return;
-				}
-				if (esRompible(level, adelante)) {
-					picarBloqueConAnimacion(level, adelante, false);
-					return;
-				}
-				BlockPos escalonAbajo = adelante.below();
-				if (esRompible(level, escalonAbajo)) {
-					picarBloqueConAnimacion(level, escalonAbajo, false);
-					return;
-				}
-				BlockPos bajoPies = pies.below();
-				if (esRompible(level, bajoPies)) {
-					picarBloqueConAnimacion(level, bajoPies, false);
-					return;
-				}
+				if (esRompible(level, adelante.above())) { picarBloqueConAnimacion(level, adelante.above(), false); return; }
+				if (esRompible(level, adelante)) { picarBloqueConAnimacion(level, adelante, false); return; }
+				if (esRompible(level, adelante.below())) { picarBloqueConAnimacion(level, adelante.below(), false); return; }
+				if (esRompible(level, pies.below())) { picarBloqueConAnimacion(level, pies.below(), false); return; }
 			}
 
 			if (dy > 1) {
-				BlockPos techo = pies.above(2);
-				if (esRompible(level, techo)) {
-					picarBloqueConAnimacion(level, techo, false);
-					return;
-				}
-				BlockPos escalonArriba = pies.relative(dir).above(2);
-				if (esRompible(level, escalonArriba)) {
-					picarBloqueConAnimacion(level, escalonArriba, false);
-					return;
-				}
+				if (esRompible(level, pies.above(2))) { picarBloqueConAnimacion(level, pies.above(2), false); return; }
+				if (esRompible(level, pies.relative(dir).above(2))) { picarBloqueConAnimacion(level, pies.relative(dir).above(2), false); return; }
 			}
 
 			avanzarTunelEnDireccion(level, dir, false);
@@ -362,25 +335,21 @@ public class GuardiaMetas {
 			BlockPos sueloFrente = frentePies.below();
 
 			if (bajarSiSuperficie && level.canSeeSky(pies) && esRompible(level, sueloFrente)) {
-				if (esRompible(level, frenteCabeza)) {
-					picarBloqueConAnimacion(level, frenteCabeza, false);
-					return;
-				}
-				if (esRompible(level, frentePies)) {
-					picarBloqueConAnimacion(level, frentePies, false);
-					return;
-				}
+				if (esRompible(level, frenteCabeza)) { picarBloqueConAnimacion(level, frenteCabeza, false); return; }
+				if (esRompible(level, frentePies)) { picarBloqueConAnimacion(level, frentePies, false); return; }
 				picarBloqueConAnimacion(level, sueloFrente, false);
 				return;
 			}
 
-			if (level.getBlockState(sueloFrente).isAir() || !level.getFluidState(sueloFrente).isEmpty()) {
-				if (this.guardia.consumirMaterialConstruccion()) {
-					level.setBlock(sueloFrente, Blocks.COBBLESTONE.defaultBlockState(), 3);
-				} else if (!level.getFluidState(sueloFrente).isEmpty()) {
-					this.direccionTunel = this.direccionTunel.getClockWise();
-					return;
-				}
+			if (!level.getFluidState(sueloFrente).isEmpty() || !level.getFluidState(frentePies).isEmpty() || !level.getFluidState(frenteCabeza).isEmpty()) {
+				this.direccionTunel = this.direccionTunel.getClockWise();
+				return;
+			}
+
+			if (level.getBlockState(frenteCabeza).is(Blocks.BEDROCK) || level.getBlockState(frentePies).is(Blocks.BEDROCK)) {
+				this.direccionTunel = this.direccionTunel.getClockWise();
+				this.mineralMeta = null;
+				return;
 			}
 
 			if (esRompible(level, frenteCabeza)) {
@@ -392,13 +361,7 @@ public class GuardiaMetas {
 				return;
 			}
 
-			if (level.getBlockState(frenteCabeza).is(Blocks.BEDROCK) || level.getBlockState(frentePies).is(Blocks.BEDROCK)) {
-				this.direccionTunel = this.direccionTunel.getClockWise();
-				this.mineralMeta = null;
-				return;
-			}
-
-			this.guardia.getNavigation().moveTo(frentePies.getX() + 0.5D, frentePies.getY(), frentePies.getZ() + 0.5D, 1.22D);
+			this.guardia.getMoveControl().setWantedPosition(frentePies.getX() + 0.5D, frentePies.getY(), frentePies.getZ() + 0.5D, 1.15D);
 			this.ticksAtascado = 0;
 		}
 
@@ -416,7 +379,7 @@ public class GuardiaMetas {
 
 			this.guardia.getLookControl().setLookAt(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D, 30.0F, 30.0F);
 
-			int delayBase = Math.max(3, 5 - (this.guardia.getNivel() / 8));
+			int delayBase = Math.max(4, 6 - (this.guardia.getNivel() / 8));
 			if (++this.ticksPicado >= delayBase) {
 				this.ticksPicado = 0;
 				this.ticksAtascado = 0;
@@ -466,12 +429,12 @@ public class GuardiaMetas {
 
 		private BlockPos buscarBloqueObjetivo(ServerLevel level, String modo) {
 			BlockPos centro = this.guardia.blockPosition();
-			int radio = "TALAR".equals(modo) ? 20 : ("PIEDRA".equals(this.guardia.getFiltroRecurso()) ? 10 : 22);
+			int radio = "TALAR".equals(modo) ? 14 : ("PIEDRA".equals(this.guardia.getFiltroRecurso()) ? 7 : 12);
 			BlockPos mejor = null;
 			double mejorDist = Double.MAX_VALUE;
 
 			for (int dx = -radio; dx <= radio; dx++) {
-				for (int dy = -12; dy <= 8; dy++) {
+				for (int dy = -6; dy <= 6; dy++) {
 					for (int dz = -radio; dz <= radio; dz++) {
 						BlockPos pos = centro.offset(dx, dy, dz);
 						if (!esBloqueValidoParaModo(level, pos, modo)) continue;
