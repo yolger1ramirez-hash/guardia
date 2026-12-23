@@ -100,7 +100,7 @@ public class GuardiaIA {
 		}
 
 		String promptSistema = "Eres " + nombreCorto + ", un guardia leal en Minecraft dentro del escuadron de " + nombreJugador + ". "
-			+ "Responde en español natural, directo, amistoso y en personaje (maximo 2 frases cortas, sin emojis ni markdown). "
+			+ "Responde en español natural, directo, amistoso y en personaje (sin markdown). Si es una charla rapida responde breve, pero si te piden una explicacion o historia puedes extenderte todo lo necesario. "
 			+ "Si el jugador te pide realizar una accion fisica aunque use otras palabras o sinónimos, inicia tu respuesta EXACTAMENTE con una de estas etiquetas ocultas seguida de un espacio: "
 			+ "[ACCION:VEN] (si pide acercarse o ir con el), "
 			+ "[ACCION:SEGUIR] (si pide escoltar o seguir), "
@@ -115,7 +115,7 @@ public class GuardiaIA {
 
 		CompletableFuture.runAsync(() -> {
 			try {
-				String respuestaTexto = apiKey.startsWith("AIza")
+				String respuestaTexto = (apiKey.startsWith("AIza") || apiKey.startsWith("AQ."))
 					? consultarGemini(apiKey, promptSistema, mensajeJugador)
 					: consultarGroq(apiKey, promptSistema, mensajeJugador);
 
@@ -160,7 +160,7 @@ public class GuardiaIA {
 		JsonObject body = new JsonObject();
 		body.addProperty("model", "llama-3.1-8b-instant");
 		body.addProperty("temperature", 0.65);
-		body.addProperty("max_tokens", 140);
+		body.addProperty("max_tokens", 1000);
 
 		JsonArray messages = new JsonArray();
 		JsonObject sysMsg = new JsonObject();
