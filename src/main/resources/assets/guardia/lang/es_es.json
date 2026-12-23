@@ -1,0 +1,8 @@
+{
+  "entity.guardia.aldeano_guardia": "Aldeano Guardia",
+  "entity.guardia.capitan_oscuro": "Capitán Oscuro",
+  "entity.guardia.soldado_oscuro": "Soldado Oscuro",
+  "item.guardia.huevo_aldeano_guardia": "Generar Aldeano Guardia",
+  "item.guardia.huevo_capitan_oscuro": "Generar Capitán Oscuro",
+  "item.guardia.huevo_soldado_oscuro": "Generar Soldado Oscuro"
+}
