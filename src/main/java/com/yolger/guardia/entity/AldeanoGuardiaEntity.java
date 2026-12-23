@@ -2,7 +2,6 @@ package com.yolger.guardia.entity;
 
 import com.yolger.guardia.TemplateMod;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -42,8 +41,8 @@ import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.monster.RangedAttackMob;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.CrossbowItem;
@@ -57,7 +56,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
-import net.minecraft.world.phys.AABB;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -377,41 +375,110 @@ public class AldeanoGuardiaEntity extends PathfinderMob implements RangedAttackM
 		boolean mencionaRango = limpio.contains(rangoNorm) && !("soldado".equals(rangoNorm) && limpio.contains("subgeneral"));
 		boolean esGeneralGlobal = !mencionaNombre && !mencionaRango;
 
-		if (esOrdenDeAccion(limpio)) {
-			if (mencionaNombre || mencionaRango || esOrdenParaTodos(limpio)) {
+		if (!mencionaNombre && !mencionaRango && !(esGeneralGlobal && "CAPITAN".equals(this.rangoMilitar))) {
+			if (esOrdenDeAccion(limpio) && esOrdenParaTodos(limpio)) {
 				ejecutarOrdenDeAccion(sender, limpio);
 			}
 			return;
 		}
 
-		boolean esPreguntaOCharla = limpio.contains("?") || limpio.startsWith("reporte") || limpio.startsWith("hola")
-			|| limpio.contains("donde") || limpio.contains("como estas") || limpio.contains("que haces")
-			|| limpio.contains("que tienes") || limpio.contains("que llevas") || limpio.contains("vida")
-			|| limpio.contains("nivel") || limpio.contains("quien eres") || limpio.contains("que has hecho")
-			|| limpio.contains("historia") || limpio.contains("gracias") || limpio.contains("buen trabajo")
-			|| limpio.contains("hay peligro") || limpio.contains("enemigos");
-
-		if (!esPreguntaOCharla) return;
-		if (!mencionaNombre && !mencionaRango && !(esGeneralGlobal && "CAPITAN".equals(this.rangoMilitar))) return;
-
-		String[] partes = limpio.split("\\b(y|tambien|ademas)\\b|\\?");
-		StringBuilder respuestaTotal = new StringBuilder();
-		for (String parte : partes) {
-			String frag = parte.trim();
-			if (frag.isEmpty()) continue;
-			String resp = responderFragmento(sender, frag);
-			if (!resp.isEmpty()) {
-				if (respuestaTotal.length() > 0) respuestaTotal.append(" ");
-				respuestaTotal.append(resp);
+		Runnable respaldoOffline = () -> {
+			if (esOrdenDeAccion(limpio)) {
+				ejecutarOrdenDeAccion(sender, limpio);
+				return;
 			}
-		}
+			String[] partes = limpio.split("\\b(y|tambien|ademas)\\b|\\?");
+			StringBuilder respuestaTotal = new StringBuilder();
+			for (String parte : partes) {
+				String frag = parte.trim();
+				if (frag.isEmpty()) continue;
+				String resp = responderFragmento(sender, frag);
+				if (!resp.isEmpty()) {
+					if (respuestaTotal.length() > 0) respuestaTotal.append(" ");
+					respuestaTotal.append(resp);
+				}
+			}
+			if (respuestaTotal.length() == 0) {
+				respuestaTotal.append(responderFragmento(sender, limpio));
+			}
+			if (respuestaTotal.length() > 0) {
+				sender.displayClientMessage(Component.literal("§b[" + getNombreCorto() + "]: §f" + respuestaTotal), false);
+			}
+		};
 
-		if (respuestaTotal.length() == 0) {
-			respuestaTotal.append(responderFragmento(sender, limpio));
+		if (GuardiaIA.tieneIAExternaActiva()) {
+			String contextoVivo = construirContextoVivo(sender);
+			GuardiaIA.responderConIAAsync(this, sender, raw, contextoVivo, respaldoOffline);
+		} else {
+			respaldoOffline.run();
 		}
+	}
 
-		if (respuestaTotal.length() > 0) {
-			sender.displayClientMessage(Component.literal("§b[" + getNombreCorto() + "]: §f" + respuestaTotal), false);
+	private String construirContextoVivo(ServerPlayer sender) {
+		int hp = (int) Math.ceil(this.getHealth());
+		int max = (int) Math.ceil(this.getMaxHealth());
+		int dist = (int) Math.sqrt(this.distanceToSqr(sender));
+		String arma = this.getMainHandItem().isEmpty() ? "manos vacias" : this.getMainHandItem().getHoverName().getString();
+		int panes = contarItemEnMochila(Items.BREAD);
+		String tarea = this.modoTrabajo != null ? this.modoTrabajo : (this.enPatrulla ? "patrullando" : (this.quieto ? "quieto" : "escoltando"));
+		return "Rango=" + this.rangoMilitar + ", Nivel=" + this.nivel + ", Vida=" + hp + "/" + max
+			+ ", DistanciaAlJefe=" + dist + "m, Pos=X:" + this.getBlockX() + " Y:" + this.getBlockY() + " Z:" + this.getBlockZ()
+			+ ", Arma=" + arma + ", Panes=" + panes + ", Tarea=" + tarea
+			+ ", MonstruosAbatidos=" + this.monstruosAbatidos + ", BloquesMinados=" + this.bloquesMinadosTotal;
+	}
+
+	public void aplicarAccionDesdeIA(ServerPlayer sender, String accion) {
+		if (accion == null || accion.isBlank()) return;
+		this.getNavigation().stop();
+		this.setTarget(null);
+
+		if (accion.equals("VEN")) {
+			this.quieto = false;
+			this.enPatrulla = false;
+			this.modoTrabajo = null;
+			teletransportarCercaDe(sender);
+		} else if (accion.equals("SEGUIR")) {
+			this.quieto = false;
+			this.enPatrulla = false;
+			this.modoTrabajo = null;
+		} else if (accion.equals("PARAR")) {
+			this.quieto = true;
+			this.enPatrulla = false;
+			this.modoTrabajo = null;
+		} else if (accion.equals("PATRULLAR")) {
+			this.quieto = false;
+			this.enPatrulla = true;
+			this.modoTrabajo = null;
+		} else if (accion.equals("FORMAR")) {
+			this.quieto = true;
+			this.enPatrulla = false;
+			this.modoTrabajo = null;
+			colocarEnFormacionMilitar(sender);
+		} else if (accion.startsWith("MINAR_")) {
+			String[] p = accion.split("_");
+			this.quieto = false;
+			this.enPatrulla = false;
+			this.modoTrabajo = "MINAR";
+			this.cantidadRecolectada = 0;
+			this.filtroRecurso = (p.length >= 2 && !p[1].equals("TODO")) ? p[1] : null;
+			this.metaCantidad = (p.length >= 3) ? parsearEnteroSeguro(p[2]) : 0;
+		} else if (accion.startsWith("TALAR_")) {
+			String[] p = accion.split("_");
+			this.quieto = false;
+			this.enPatrulla = false;
+			this.modoTrabajo = "TALAR";
+			this.cantidadRecolectada = 0;
+			this.filtroRecurso = null;
+			this.metaCantidad = (p.length >= 2) ? parsearEnteroSeguro(p[1]) : 0;
+		}
+	}
+
+	private int parsearEnteroSeguro(String s) {
+		try {
+			int v = Integer.parseInt(s);
+			return (v > 0 && v <= 512) ? v : 0;
+		} catch (Exception e) {
+			return 0;
 		}
 	}
 
