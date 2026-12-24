@@ -1,319 +1,245 @@
 package com.yolger.guardia.entity;
 
-import com.yolger.guardia.TemplateMod;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.core.registries.Registries;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.network.chat.Component;
-import net.minecraft.server.level.ServerBossEvent;
-import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.world.BossEvent;
-import net.minecraft.world.DifficultyInstance;
-import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.effect.MobEffectInstance;
-import net.minecraft.world.effect.MobEffects;
-import net.minecraft.world.entity.EntitySpawnReason;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.LightningBolt;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.SpawnGroupData;
-import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
-import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.entity.ai.goal.FloatGoal;
-import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
-import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
-import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
-import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
-import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;
-import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
-import net.minecraft.world.entity.animal.equine.Horse;
-import net.minecraft.world.entity.animal.equine.Variant;
-import net.minecraft.world.entity.monster.Monster;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
-import net.minecraft.world.item.enchantment.Enchantments;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.ServerLevelAccessor;
-import net.minecraft.world.level.storage.ValueInput;
-import net.minecraft.world.level.storage.ValueOutput;
-import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
-import org.jetbrains.annotations.Nullable;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-public class CapitanOscuroEntity extends Monster {
-	private final ServerBossEvent bossBar = new ServerBossEvent(
-		Component.literal("§5§lCapitán Oscuro — Legión del Vacío"),
-		BossEvent.BossBarColor.PURPLE,
-		BossEvent.BossBarOverlay.PROGRESS
-	);
+public class GuardiaIA {
+	private static final HttpClient CLIENTE_HTTP = HttpClient.newBuilder()
+		.connectTimeout(Duration.ofSeconds(6))
+		.build();
 
-	private int soldadosInvocadosTotales = 0;
-	private static final int MAX_SOLDADOS_EJERCITO = 50;
-	private static final int TAMANO_OLEADA = 10;
+	private static final String URL_GROQ = "https://" + "api." + "groq.com" + "/openai/v1/chat/completions";
+	private static final String URL_GEMINI = "https://" + "generativelanguage." + "googleapis.com" + "/v1beta/models/gemini-2.5-flash:generateContent?key=";
 
-	private boolean fase75Activada = false;
-	private boolean fase50Activada = false;
-	private boolean fase25Activada = false;
-	private int cooldownRefuerzos = 0;
+	private static final Map<UUID, List<String>> HISTORIAL_CHARLA = new ConcurrentHashMap<>();
+	private static final Pattern PATRON_ACCION = Pattern.compile("^\\[ACCION:([A-Z0-9_]+)\\]\\s*");
+	private static String claveGeminiCache = "";
+	private static String claveGroqCache = "";
+	private static long ultimaLecturaConfig = 0;
 
-	public CapitanOscuroEntity(EntityType<? extends Monster> type, Level level) {
-		super(type, level);
-		this.xpReward = 250;
-		this.setCustomName(Component.literal("§5§lCapitán Oscuro"));
-		this.setCustomNameVisible(true);
-	}
+	public static void recargarClavesSiNecesario() {
+		long ahora = System.currentTimeMillis();
+		if ((ahora - ultimaLecturaConfig) < 10000) return;
+		ultimaLecturaConfig = ahora;
 
-	public static AttributeSupplier.Builder createAttributes() {
-		return Monster.createMonsterAttributes()
-			.add(Attributes.MAX_HEALTH, 160.0D)
-			.add(Attributes.MOVEMENT_SPEED, 0.34D)
-			.add(Attributes.ATTACK_DAMAGE, 11.0D)
-			.add(Attributes.ARMOR, 18.0D)
-			.add(Attributes.ARMOR_TOUGHNESS, 8.0D)
-			.add(Attributes.KNOCKBACK_RESISTANCE, 0.75D)
-			.add(Attributes.FOLLOW_RANGE, 48.0D);
-	}
-
-	@Override
-	protected void registerGoals() {
-		this.goalSelector.addGoal(0, new FloatGoal(this));
-		this.goalSelector.addGoal(1, new MeleeAttackGoal(this, 1.25D, true));
-		this.goalSelector.addGoal(2, new WaterAvoidingRandomStrollGoal(this, 0.9D));
-		this.goalSelector.addGoal(3, new LookAtPlayerGoal(this, Player.class, 16.0F));
-		this.goalSelector.addGoal(4, new RandomLookAroundGoal(this));
-
-		this.targetSelector.addGoal(1, new HurtByTargetGoal(this, CapitanOscuroEntity.class, SoldadoOscuroEntity.class).setAlertOthers());
-		this.targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(this, Player.class, true));
-		this.targetSelector.addGoal(3, new NearestAttackableTargetGoal<>(this, AldeanoGuardiaEntity.class, true));
-	}
-
-	@Nullable
-	@Override
-	public SpawnGroupData finalizeSpawn(ServerLevelAccessor level, DifficultyInstance difficulty, EntitySpawnReason reason, @Nullable SpawnGroupData spawnData) {
-		SpawnGroupData data = super.finalizeSpawn(level, difficulty, reason, spawnData);
-
-		ItemStack espada = new ItemStack(Items.NETHERITE_SWORD);
-		var enchReg = level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
-		espada.enchant(enchReg.getOrThrow(Enchantments.SHARPNESS), 4);
-		espada.enchant(enchReg.getOrThrow(Enchantments.KNOCKBACK), 2);
-		this.setItemSlot(EquipmentSlot.MAINHAND, espada);
-		this.setDropChance(EquipmentSlot.MAINHAND, 0.25F);
-
-		if (level instanceof ServerLevel serverLevel) {
-			invocarCorcelNegro(serverLevel);
-			invocarOleadaSoldados(serverLevel);
-		}
-		return data;
-	}
-
-	private void invocarCorcelNegro(ServerLevel serverLevel) {
-		Horse caballo = EntityType.HORSE.create(serverLevel, EntitySpawnReason.EVENT);
-		if (caballo != null) {
-			caballo.setPos(this.getX(), this.getY(), this.getZ());
-			caballo.setComponent(DataComponents.HORSE_VARIANT, Variant.BLACK);
-			caballo.setTamed(true);
-			caballo.setItemSlot(EquipmentSlot.SADDLE, new ItemStack(Items.SADDLE));
-			caballo.setItemSlot(EquipmentSlot.BODY, new ItemStack(Items.DIAMOND_HORSE_ARMOR));
-			if (caballo.getAttribute(Attributes.MAX_HEALTH) != null) {
-				caballo.getAttribute(Attributes.MAX_HEALTH).setBaseValue(50.0D);
-				caballo.setHealth(50.0F);
+		String gemini = "";
+		String groq = "";
+		try {
+			Path configDir = FabricLoader.getInstance().getConfigDir();
+			Path archivo = configDir.resolve("guardia_ia.txt");
+			if (!Files.exists(archivo)) {
+				String plantilla = """
+					# Pega tus API Keys gratuitas abajo (puedes poner una o las dos):
+					API_KEY_GEMINI=PEGA_TU_CLAVE_GEMINI_AQUI
+					API_KEY_GROQ=PEGA_TU_CLAVE_GROQ_AQUI
+					""";
+				Files.writeString(archivo, plantilla, StandardCharsets.UTF_8);
+				claveGeminiCache = "";
+				claveGroqCache = "";
+				return;
 			}
-			if (caballo.getAttribute(Attributes.MOVEMENT_SPEED) != null) {
-				caballo.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(0.32D);
-			}
-			serverLevel.addFreshEntity(caballo);
-			this.startRiding(caballo, true, true);
-		}
-	}
-
-	@Override
-	protected void customServerAiStep(ServerLevel serverLevel) {
-		super.customServerAiStep(serverLevel);
-
-		float pctVida = this.getHealth() / this.getMaxHealth();
-		this.bossBar.setProgress(Math.max(0.0F, Math.min(1.0F, pctVida)));
-		int restantes = Math.max(0, MAX_SOLDADOS_EJERCITO - this.soldadosInvocadosTotales);
-		this.bossBar.setName(Component.literal("§5§lCapitán Oscuro §7| §dTropa reserva: " + restantes + "/" + MAX_SOLDADOS_EJERCITO));
-
-		if (this.cooldownRefuerzos > 0) {
-			this.cooldownRefuerzos--;
-		} else if (this.getTarget() != null && this.soldadosInvocadosTotales < MAX_SOLDADOS_EJERCITO) {
-			invocarOleadaSoldados(serverLevel);
-			this.cooldownRefuerzos = 200;
-		}
-
-		if (!this.fase75Activada && pctVida <= 0.75F) {
-			this.fase75Activada = true;
-			ejecutarAtaqueFase75(serverLevel);
-		}
-		if (!this.fase50Activada && pctVida <= 0.50F) {
-			this.fase50Activada = true;
-			ejecutarAtaqueFase50(serverLevel);
-		}
-		if (!this.fase25Activada && pctVida <= 0.25F) {
-			this.fase25Activada = true;
-			ejecutarAtaqueFase25(serverLevel);
-		}
-	}
-
-	private void invocarOleadaSoldados(ServerLevel serverLevel) {
-		if (this.soldadosInvocadosTotales >= MAX_SOLDADOS_EJERCITO) return;
-
-		AABB area = this.getBoundingBox().inflate(48.0D);
-		List<SoldadoOscuroEntity> activos = serverLevel.getEntitiesOfClass(SoldadoOscuroEntity.class, area, LivingEntity::isAlive);
-		int huecosDisponibles = Math.max(0, TAMANO_OLEADA - activos.size());
-		int porInvocar = Math.min(huecosDisponibles, MAX_SOLDADOS_EJERCITO - this.soldadosInvocadosTotales);
-
-		if (porInvocar <= 0) return;
-
-		this.playSound(SoundEvents.RAID_HORN.value(), 2.5F, 0.7F);
-		for (int i = 0; i < porInvocar; i++) {
-			double angulo = (2.0D * Math.PI * i) / porInvocar;
-			double rx = this.getX() + Math.cos(angulo) * 4.5D;
-			double rz = this.getZ() + Math.sin(angulo) * 4.5D;
-			BlockPos posSpawn = BlockPos.containing(rx, this.getY(), rz);
-
-			SoldadoOscuroEntity soldado = TemplateMod.SOLDADO_OSCURO.create(serverLevel, EntitySpawnReason.EVENT);
-			if (soldado != null) {
-				soldado.setPos(posSpawn.getX() + 0.5D, posSpawn.getY(), posSpawn.getZ() + 0.5D);
-				soldado.finalizeSpawn(serverLevel, serverLevel.getCurrentDifficultyAt(posSpawn), EntitySpawnReason.EVENT, null);
-				if (this.getTarget() != null) {
-					soldado.setTarget(this.getTarget());
+			List<String> lineas = Files.readAllLines(archivo, StandardCharsets.UTF_8);
+			for (String linea : lineas) {
+				String l = linea.trim();
+				if (l.startsWith("API_KEY_GEMINI=")) {
+					String v = l.substring("API_KEY_GEMINI=".length()).trim();
+					if (!v.isEmpty() && !v.startsWith("PEGA_TU_CLAVE")) gemini = v;
+				} else if (l.startsWith("API_KEY_GROQ=")) {
+					String v = l.substring("API_KEY_GROQ=".length()).trim();
+					if (!v.isEmpty() && !v.startsWith("PEGA_TU_CLAVE")) groq = v;
+				} else if (l.startsWith("API_KEY=")) {
+					String v = l.substring("API_KEY=".length()).trim();
+					if (!v.isEmpty() && !v.startsWith("PEGA_TU_CLAVE")) {
+						if (v.startsWith("gsk_")) groq = v;
+						else gemini = v;
+					}
 				}
-				serverLevel.addFreshEntity(soldado);
-				serverLevel.sendParticles(ParticleTypes.PORTAL, soldado.getX(), soldado.getY() + 1.0D, soldado.getZ(), 18, 0.4D, 0.6D, 0.4D, 0.05D);
-				this.soldadosInvocadosTotales++;
 			}
+		} catch (Exception ignored) {}
+
+		claveGeminiCache = gemini;
+		claveGroqCache = groq;
+	}
+
+	public static boolean tieneIAExternaActiva() {
+		recargarClavesSiNecesario();
+		return !claveGeminiCache.isEmpty() || !claveGroqCache.isEmpty();
+	}
+
+	public static void responderConIAAsync(AldeanoGuardiaEntity guardia, ServerPlayer jugador, String mensajeJugador, String contextoVivo, Runnable respaldoOffline) {
+		recargarClavesSiNecesario();
+		final String keyGemini = claveGeminiCache;
+		final String keyGroq = claveGroqCache;
+
+		if (keyGemini.isEmpty() && keyGroq.isEmpty()) {
+			respaldoOffline.run();
+			return;
 		}
-	}
 
-	private void ejecutarAtaqueFase75(ServerLevel serverLevel) {
-		avisarCercanos(serverLevel, "§5[Capitán Oscuro] §c¡Que caiga la tormenta del vacío sobre ustedes!");
-		this.playSound(SoundEvents.LIGHTNING_BOLT_THUNDER, 2.0F, 0.8F);
-
-		AABB area = this.getBoundingBox().inflate(24.0D);
-		List<LivingEntity> objetivos = serverLevel.getEntitiesOfClass(LivingEntity.class, area,
-			e -> e.isAlive() && !(e instanceof CapitanOscuroEntity) && !(e instanceof SoldadoOscuroEntity) && !(e instanceof Horse));
-
-		int rayos = 0;
-		for (LivingEntity obj : objetivos) {
-			if (rayos >= 5) break;
-			LightningBolt rayo = EntityType.LIGHTNING_BOLT.create(serverLevel, EntitySpawnReason.EVENT);
-			if (rayo != null) {
-				rayo.setPos(obj.getX(), obj.getY(), obj.getZ());
-				serverLevel.addFreshEntity(rayo);
-				rayos++;
-			}
+		MinecraftServer servidor = jugador.level().getServer();
+		if (servidor == null) {
+			respaldoOffline.run();
+			return;
 		}
-		invocarOleadaSoldados(serverLevel);
-	}
 
-	private void ejecutarAtaqueFase50(ServerLevel serverLevel) {
-		avisarCercanos(serverLevel, "§5[Capitán Oscuro] §d¡Nadie detendrá a la legión oscura!");
-		this.playSound(SoundEvents.WARDEN_SONIC_BOOM, 2.5F, 0.85F);
-		serverLevel.sendParticles(ParticleTypes.WITCH, this.getX(), this.getY() + 1.0D, this.getZ(), 70, 3.0D, 0.5D, 3.0D, 0.1D);
-		serverLevel.sendParticles(ParticleTypes.EXPLOSION, this.getX(), this.getY() + 1.0D, this.getZ(), 12, 2.5D, 0.5D, 2.5D, 0.05D);
+		UUID idGuardia = guardia.getUUID();
+		String nombreCorto = guardia.getNombreCorto();
+		String nombreJugador = jugador.getName().getString();
 
-		this.addEffect(new MobEffectInstance(MobEffects.STRENGTH, 600, 1));
-		this.addEffect(new MobEffectInstance(MobEffects.SPEED, 600, 1));
-
-		AABB area = this.getBoundingBox().inflate(10.0D);
-		List<LivingEntity> cercanos = serverLevel.getEntitiesOfClass(LivingEntity.class, area,
-			e -> e.isAlive() && !(e instanceof CapitanOscuroEntity) && !(e instanceof SoldadoOscuroEntity) && !(e instanceof Horse));
-
-		for (LivingEntity enemigo : cercanos) {
-			Vec3 empuje = enemigo.position().subtract(this.position()).normalize().scale(2.2D);
-			enemigo.setDeltaMovement(empuje.x, 0.85D, empuje.z);
-			enemigo.hurtMarked = true;
-			enemigo.hurtServer(serverLevel, this.damageSources().mobAttack(this), 10.0F);
+		List<String> historial = HISTORIAL_CHARLA.computeIfAbsent(idGuardia, k -> new ArrayList<>());
+		String memoriaReciente;
+		synchronized (historial) {
+			memoriaReciente = String.join(" | ", historial);
 		}
-		invocarOleadaSoldados(serverLevel);
+
+		String promptSistema = "Eres " + nombreCorto + ", un guardia leal en Minecraft dentro del escuadron de " + nombreJugador + ". "
+			+ "Responde en español natural, directo, amistoso y en personaje (sin markdown). Si es una charla rapida responde breve, pero si te piden una explicacion o historia puedes extenderte todo lo necesario. "
+			+ "Si el jugador te pide realizar una accion fisica aunque use otras palabras o sinónimos, inicia tu respuesta EXACTAMENTE con una de estas etiquetas ocultas seguida de un espacio: "
+			+ "[ACCION:VEN] (si pide acercarse o ir con el), "
+			+ "[ACCION:SEGUIR] (si pide escoltar o seguir), "
+			+ "[ACCION:PARAR] (si pide detenerse o quedarse quieto), "
+			+ "[ACCION:PATRULLAR] (si pide vigilar o hacer ronda), "
+			+ "[ACCION:FORMAR] (si pide ponerse en fila o formacion), "
+			+ "[ACCION:MINAR_TODO_0] (si pide minar en general; puedes cambiar TODO por DIAMANTE, HIERRO, ORO, CARBON o PIEDRA, y 0 por la cantidad pedida, ej: [ACCION:MINAR_DIAMANTE_10]), "
+			+ "[ACCION:TALAR_0] (si pide cortar madera o arboles; cambia 0 por la cantidad si dice un numero). "
+			+ "Si solo esta charlando o preguntando algo, NO pongas ninguna etiqueta. "
+			+ "Estado actual tuyo: " + contextoVivo + ". "
+			+ (memoriaReciente.isEmpty() ? "" : "Conversacion reciente: " + memoriaReciente);
+
+		CompletableFuture.runAsync(() -> {
+			try {
+				String respuestaTexto = null;
+				if (!keyGemini.isEmpty()) {
+					respuestaTexto = consultarGemini(keyGemini, promptSistema, mensajeJugador);
+				}
+				if ((respuestaTexto == null || respuestaTexto.isBlank()) && !keyGroq.isEmpty()) {
+					respuestaTexto = consultarGroq(keyGroq, promptSistema, mensajeJugador);
+				}
+
+				if (respuestaTexto != null && !respuestaTexto.isBlank()) {
+					String limpia = respuestaTexto.replace("\n", " ").replace("\r", " ").trim();
+					String accionDetectada = null;
+
+					Matcher matcher = PATRON_ACCION.matcher(limpia);
+					if (matcher.find()) {
+						accionDetectada = matcher.group(1);
+						limpia = limpia.substring(matcher.end()).trim();
+					}
+
+					final String textoFinal = limpia;
+					final String accionFinal = accionDetectada;
+
+					synchronized (historial) {
+						historial.add(nombreJugador + ": " + mensajeJugador);
+						historial.add("Yo: " + textoFinal);
+						while (historial.size() > 6) {
+							historial.remove(0);
+						}
+					}
+
+					servidor.execute(() -> {
+						if (accionFinal != null && guardia.isAlive()) {
+							guardia.aplicarAccionDesdeIA(jugador, accionFinal);
+						}
+						if (jugador.isAlive() && !textoFinal.isEmpty()) {
+							jugador.displayClientMessage(Component.literal("§b[" + nombreCorto + "]: §f" + textoFinal), false);
+						}
+					});
+					return;
+				}
+			} catch (Exception ignored) {}
+
+			servidor.execute(respaldoOffline);
+		});
 	}
 
-	private void ejecutarAtaqueFase25(ServerLevel serverLevel) {
-		avisarCercanos(serverLevel, "§5[Capitán Oscuro] §4¡Si caigo, los llevaré conmigo al abismo!");
-		this.playSound(SoundEvents.ENDERMAN_TELEPORT, 2.0F, 0.6F);
+	private static String consultarGroq(String apiKey, String sistema, String usuario) throws Exception {
+		JsonObject body = new JsonObject();
+		body.addProperty("model", "llama-3.1-8b-instant");
+		body.addProperty("temperature", 0.65);
+		body.addProperty("max_tokens", 1000);
 
-		this.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 800, 1));
-		this.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, 800, 0));
+		JsonArray messages = new JsonArray();
+		JsonObject sysMsg = new JsonObject();
+		sysMsg.addProperty("role", "system");
+		sysMsg.addProperty("content", sistema);
+		messages.add(sysMsg);
 
-		LivingEntity objetivo = this.getTarget();
-		if (objetivo != null) {
-			if (this.isPassenger()) {
-				this.stopRiding();
-			}
-			Vec3 atras = objetivo.position().subtract(objetivo.getLookAngle().scale(2.0D));
-			this.teleportTo(atras.x, objetivo.getY(), atras.z);
-			serverLevel.sendParticles(ParticleTypes.REVERSE_PORTAL, this.getX(), this.getY() + 1.0D, this.getZ(), 50, 0.6D, 1.0D, 0.6D, 0.1D);
-		}
-		invocarOleadaSoldados(serverLevel);
+		JsonObject userMsg = new JsonObject();
+		userMsg.addProperty("role", "user");
+		userMsg.addProperty("content", usuario);
+		messages.add(userMsg);
+
+		body.add("messages", messages);
+
+		HttpRequest req = HttpRequest.newBuilder()
+			.uri(URI.create(URL_GROQ))
+			.timeout(Duration.ofSeconds(8))
+			.header("Content-Type", "application/json")
+			.header("Authorization", "Bearer " + apiKey)
+			.POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
+			.build();
+
+		HttpResponse<String> res = CLIENTE_HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		if (res.statusCode() != 200) return null;
+
+		JsonObject json = JsonParser.parseString(res.body()).getAsJsonObject();
+		return json.getAsJsonArray("choices")
+			.get(0).getAsJsonObject()
+			.getAsJsonObject("message")
+			.get("content").getAsString();
 	}
 
-	private void avisarCercanos(ServerLevel serverLevel, String mensaje) {
-		for (ServerPlayer p : serverLevel.getPlayers(player -> player.distanceToSqr(this) <= 4096.0D)) {
-			p.sendSystemMessage(Component.literal(mensaje));
-		}
-	}
+	private static String consultarGemini(String apiKey, String sistema, String usuario) throws Exception {
+		JsonObject body = new JsonObject();
+		JsonArray contents = new JsonArray();
+		JsonObject content = new JsonObject();
+		JsonArray parts = new JsonArray();
+		JsonObject part = new JsonObject();
+		part.addProperty("text", sistema + "\n\nMensaje de " + usuario);
+		parts.add(part);
+		content.add("parts", parts);
+		contents.add(content);
+		body.add("contents", contents);
 
-	@Override
-	public boolean hurtServer(ServerLevel serverLevel, DamageSource source, float amount) {
-		if (source.getEntity() instanceof SoldadoOscuroEntity || source.getEntity() instanceof CapitanOscuroEntity) {
-			return false;
-		}
-		return super.hurtServer(serverLevel, source, amount);
-	}
+		HttpRequest req = HttpRequest.newBuilder()
+			.uri(URI.create(URL_GEMINI + apiKey))
+			.timeout(Duration.ofSeconds(8))
+			.header("Content-Type", "application/json")
+			.POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
+			.build();
 
-	@Override
-	public void startSeenByPlayer(ServerPlayer player) {
-		super.startSeenByPlayer(player);
-		this.bossBar.addPlayer(player);
-	}
+		HttpResponse<String> res = CLIENTE_HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		if (res.statusCode() != 200) return null;
 
-	@Override
-	public void stopSeenByPlayer(ServerPlayer player) {
-		super.stopSeenByPlayer(player);
-		this.bossBar.removePlayer(player);
-	}
-
-	@Override
-	public void die(DamageSource source) {
-		super.die(source);
-		this.bossBar.removeAllPlayers();
-		if (this.level() instanceof ServerLevel serverLevel) {
-			avisarCercanos(serverLevel, "§a§l¡VICTORIA! El Capitán Oscuro y su legión han sido derrotados.");
-			this.spawnAtLocation(serverLevel, new ItemStack(Items.NETHER_STAR, 1));
-			this.spawnAtLocation(serverLevel, new ItemStack(Items.DIAMOND_BLOCK, 2));
-			this.spawnAtLocation(serverLevel, new ItemStack(Items.EMERALD_BLOCK, 4));
-		}
-	}
-
-	@Override
-	public boolean removeWhenFarAway(double distanceToClosestPlayer) {
-		return false;
-	}
-
-	@Override
-	protected void addAdditionalSaveData(ValueOutput output) {
-		super.addAdditionalSaveData(output);
-		output.putInt("SoldadosInvocados", this.soldadosInvocadosTotales);
-		output.putBoolean("Fase75", this.fase75Activada);
-		output.putBoolean("Fase50", this.fase50Activada);
-		output.putBoolean("Fase25", this.fase25Activada);
-	}
-
-	@Override
-	protected void readAdditionalSaveData(ValueInput input) {
-		super.readAdditionalSaveData(input);
-		this.soldadosInvocadosTotales = input.getIntOr("SoldadosInvocados", 0);
-		this.fase75Activada = input.getBooleanOr("Fase75", false);
-		this.fase50Activada = input.getBooleanOr("Fase50", false);
-		this.fase25Activada = input.getBooleanOr("Fase25", false);
+		JsonObject json = JsonParser.parseString(res.body()).getAsJsonObject();
+		return json.getAsJsonArray("candidates")
+			.get(0).getAsJsonObject()
+			.getAsJsonObject("content")
+			.getAsJsonArray("parts")
+			.get(0).getAsJsonObject()
+			.get("text").getAsString();
 	}
 }
