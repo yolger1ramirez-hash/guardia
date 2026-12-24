@@ -30,8 +30,8 @@ public class GuardiaIA {
 		.connectTimeout(Duration.ofSeconds(6))
 		.build();
 
-	private static final String URL_GROQ = "https://groq.com" + "/openai/v1/chat/completions";
-	private static final String URL_GEMINI = "https://googleapis.com" + "/v1beta/models/gemini-2.5-flash:generateContent?key=";
+	private static final String URL_GROQ = "https://" + "api." + "groq.com" + "/openai/v1/chat/completions";
+	private static final String URL_GEMINI = "https://" + "generativelanguage." + "googleapis.com" + "/v1beta/models/gemini-2.5-flash:generateContent?key=";
 
 	private static final Map<UUID, List<String>> HISTORIAL_CHARLA = new ConcurrentHashMap<>();
 	private static final Pattern PATRON_ACCION = Pattern.compile("^\\[ACCION:([A-Z0-9_]+)\\]\\s*");
@@ -41,7 +41,7 @@ public class GuardiaIA {
 
 	public static void recargarClavesSiNecesario() {
 		long ahora = System.currentTimeMillis();
-		if ((ahora - ultimaLecturaConfig) < 15000) return;
+		if ((ahora - ultimaLecturaConfig) < 10000) return;
 		ultimaLecturaConfig = ahora;
 
 		String gemini = "";
